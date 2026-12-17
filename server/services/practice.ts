@@ -301,16 +301,31 @@ export function readPracticePaperQuestions(
   })
 }
 
-function gradePracticePart(id: string, index: number, part: QuestionContentInput, raw: unknown, scenario: ScenarioContext | null) {
+function emptyAnswerForPart(part: QuestionContentInput): CandidateAnswer {
+  if (part.type === 'fill_blank') {
+    return { type: 'fill_blank', values: Object.fromEntries(part.answerDefinition.blanks.map(({ id }) => [id, ''])) }
+  }
+  return { type: part.type, selectedOptionIds: [] }
+}
+
+function gradePracticePart(
+  id: string,
+  index: number,
+  part: QuestionContentInput,
+  raw: unknown,
+  scenario: ScenarioContext | null,
+  allowEmpty = false,
+) {
   const weightUnits = rollingQuestionScoreUnits({ type: part.type, answerDefinition: part.answerDefinition, scenario })
   const question = {
     ...part, id, maxScoreUnits: weightUnits,
     options: part.type === 'true_false' ? TRUE_FALSE_OPTIONS.map((option) => ({ ...option })) : part.options,
   }
-  const answer = normalizeCandidateAnswer(question, raw)
-  if (!answer) throwApi('ANSWER_INVALID', '请先作答')
-  const earnedUnits = gradeAnswer(question, answer)
-  const correct = earnedUnits === question.maxScoreUnits
+  const normalized = normalizeCandidateAnswer(question, raw)
+  if (!normalized && !allowEmpty) throwApi('ANSWER_INVALID', '请先作答')
+  const answer = normalized ?? emptyAnswerForPart(part)
+  const earnedUnits = normalized ? gradeAnswer(question, normalized) : 0
+  const correct = normalized !== null && earnedUnits === question.maxScoreUnits
   const feedback: PracticeFeedback = { correct, explanation: part.explanation,
     correctAnswer: { optionIds: part.answerDefinition.correctOptionIds, blanks: part.answerDefinition.blanks } }
   return { index, feedback, part, options: question.options, answer, earnedUnits, weightUnits }
@@ -348,7 +363,7 @@ export function checkPracticeAnswer(db: DatabaseSync, name: string, body: Record
 }
 
 export function checkPracticeGroup(db: DatabaseSync, name: string, body: Record<string, unknown>, now: number): PracticeGroupFeedback {
-  const group = gradePracticeGroup(practiceItem(db, body), body.answers, false)
+  const group = gradePracticeGroup(practiceItem(db, body), body.answers, body.allowEmpty === true)
   savePracticeResults(db, name, now, [group])
   const examMistakes = examMistakeLookup(db, name, now)
   const weights = practiceMistakeWeights(db, name)
@@ -358,17 +373,14 @@ export function checkPracticeGroup(db: DatabaseSync, name: string, body: Record<
   }
 }
 
-function gradePracticeGroup({ item, parts }: ReturnType<typeof practiceItem>, answers: unknown, sheet: boolean) {
+function gradePracticeGroup({ item, parts }: ReturnType<typeof practiceItem>, answers: unknown, allowEmpty: boolean) {
   if (!Array.isArray(answers) || answers.length !== parts.length) throwApi('ANSWER_INVALID', '请答完本题再提交')
   const results = parts.map((part, index) => (
-    sheet && answers[index] === null
-      ? null
-      : gradePracticePart(item.id, index, part, answers[index], practiceScenario(item, index))
+    gradePracticePart(item.id, index, part, answers[index], practiceScenario(item, index), allowEmpty)
   ))
-  if (!results.some(Boolean)) throwApi('ANSWER_INVALID', '请先作答')
   const feedback: PracticeGroupFeedback = {
-    correct: results.every((result) => !result || result.feedback.correct),
-    parts: results.map((result) => result?.feedback ?? null),
+    correct: results.every((result) => result.feedback.correct),
+    parts: results.map((result) => result.feedback),
   }
   return { item, results, feedback }
 }

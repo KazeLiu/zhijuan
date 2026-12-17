@@ -94,7 +94,7 @@ const paperDrafts = computed(() => queue.value.flatMap((item, index) => {
   const entry = round.pages[index]
   if (!entry || entry.feedback || entry.unavailable) return []
   const answers = entry.answers.map(normalizeAnswerForSubmit)
-  return answers.some(Boolean) ? [{ index, item: { ...item, answers } }] : []
+  return [{ index, item: { ...item, answers } }]
 }))
 
 const elapsed = computed(() => `${Math.floor(round.elapsed / 60)} 分 ${round.elapsed % 60} 秒`)
@@ -561,14 +561,16 @@ async function retryWrongOnly() {
   } finally { busy.value = false }
 }
 
-async function submit() {
+async function submit(allowEmpty = false) {
   const entry = page.value
-  if (busy.value || !current.value || !entry || entry.feedback || entry.unavailable || showAnswers.value || !canSubmit.value) return
+  if (busy.value || !current.value || !entry || entry.feedback || entry.unavailable || showAnswers.value) return
+  if (!allowEmpty && !canSubmit.value) return
   busy.value = true
   error.value = ''
   try {
+    const answers = entry.answers.map(normalizeAnswerForSubmit)
     entry.feedback = await apiFetch<PracticeGroupFeedback>(endpoint,
-      { method: 'POST', body: { action: 'answer-group', ...current.value, answers: entry.answers }, silent: true })
+      { method: 'POST', body: { action: 'answer-group', ...current.value, answers, ...(allowEmpty ? { allowEmpty: true } : {}) }, silent: true })
     if (entry.feedback.correct) scheduleAdvance()
   } catch (cause) { handleQuestionError(cause, '答案提交失败，请重试') }
   finally { busy.value = false }
@@ -582,7 +584,7 @@ async function submitPaper() {
   const missed = statuses.value.filter((status) => status === 'unanswered').length
   if (pending || missed) {
     try {
-      await ElMessageBox.confirm(`未完成 ${pending} 题，未答 ${missed} 题。只批改已填写的作答，确定交卷吗？`, '提交模拟卷',
+      await ElMessageBox.confirm(`未完成 ${pending} 题，未答 ${missed} 题。未作答题目将按答错计入错题并显示正确答案，确定交卷吗？`, '提交模拟卷',
         { confirmButtonText: '确认交卷', cancelButtonText: '继续答题', type: 'warning' })
     } catch { return }
   }
@@ -858,7 +860,7 @@ const scoreGapText = computed(() => {
                   :role="layout === 'scroll' && !scenario ? 'status' : undefined"
                 >
                   <div class="practice__feedback-head">
-                    <strong>{{ result.correct ? '回答正确' : '回答有误' }}</strong>
+                    <strong>{{ result.correct ? '回答正确' : isAnswerEmpty(entry.answers[child]) ? '未作答（已计入错题）' : '回答有误' }}</strong>
                     <span
                       v-if="child === cards.length - 1 && mistakeDeltaText(entry)"
                       class="practice__delta"
@@ -872,7 +874,6 @@ const scoreGapText = computed(() => {
                     <div v-if="result.explanation" class="practice__explanation">解析：{{ result.explanation }}</div>
                   </template>
                 </div>
-                <p v-else-if="paperSubmitted && !entry.unavailable && question.type !== 'true_false'" class="practice__unanswered zj-muted">未作答</p>
               </template>
               <el-alert v-if="entry.unavailable" type="warning" :title="`第 ${index + 1} 题：${entry.unavailable}`" :closable="false" show-icon />
             </section>
@@ -894,7 +895,10 @@ const scoreGapText = computed(() => {
             <div class="practice__buttons">
               <el-button :disabled="busy || round.index === 0" @click="previous">上一题</el-button>
               <el-button v-if="canAdvance" type="primary" :disabled="busy" @click="next">{{ nextLabel }}</el-button>
-              <el-button v-else-if="page" type="primary" :loading="busy" :disabled="!canSubmit" @click="submit">提交答案</el-button>
+              <template v-else-if="page">
+                <el-button v-if="!canSubmit" :loading="busy" @click="submit(true)">不会 / 看答案</el-button>
+                <el-button type="primary" :loading="busy" :disabled="!canSubmit" @click="submit()">提交答案</el-button>
+              </template>
               <el-button v-else-if="error" type="primary" :loading="busy" @click="loadGroup">重试</el-button>
             </div>
           </div>
