@@ -24,6 +24,7 @@ export interface MyMistakeFilter {
 
 interface RawMistakeRow {
   question_id: string
+  mistake_count: number
   position: number
   type: QuestionType
   stem: string
@@ -46,6 +47,9 @@ const FROM = `FROM attempts a
   JOIN exams e ON e.id = a.exam_id
   JOIN questions q ON q.exam_id = a.exam_id
   LEFT JOIN answers ans ON ans.attempt_id = a.id AND ans.question_id = q.id`
+
+const MISTAKE_COUNT = `COALESCE((SELECT c.mistake_count FROM exam_mistake_counts c
+  WHERE c.attempt_id = a.id AND c.question_id = q.id), 1) AS mistake_count`
 
 /** 本人 + 已交卷 + 未满分 + 已公开（immediate，或 after_exam 的 min(ends_at, ended_at) 已到） */
 function buildWhere(filter: Omit<MyMistakeFilter, 'limit' | 'offset'>): { sql: string; params: Array<string | number> } {
@@ -99,7 +103,10 @@ export function listExamMistakeFilters(db: DatabaseSync, nameKey: string, now: n
 
 export interface PracticeExamQuestion {
   id: string
+  attempt_id: string
+  mistake_count: number
   source_bank_item_id: string | null
+  part_index: number
   type: QuestionType
   stem: string
   options_json: string
@@ -107,8 +114,17 @@ export interface PracticeExamQuestion {
 
 export function listMyMistakePracticeQuestions(db: DatabaseSync, nameKey: string, now: number): PracticeExamQuestion[] {
   const where = buildWhere({ nameKey, now })
-  return db.prepare(`SELECT DISTINCT q.id, q.source_bank_item_id, q.type, q.stem, q.options_json
+  return db.prepare(`SELECT q.id, a.id AS attempt_id, ${MISTAKE_COUNT}, q.source_bank_item_id,
+    COALESCE(json_extract(q.scenario_json, '$.index'), 1) - 1 AS part_index, q.type, q.stem, q.options_json
     ${FROM} ${where.sql}`).all(...where.params) as unknown as PracticeExamQuestion[]
+}
+
+export function updateExamMistakeCount(db: DatabaseSync, row: PracticeExamQuestion, correct: boolean) {
+  if (correct && row.mistake_count === 0) return
+  row.mistake_count += correct ? -1 : 1
+  db.prepare(`INSERT INTO exam_mistake_counts (attempt_id, question_id, mistake_count)
+    VALUES (?, ?, ?) ON CONFLICT (attempt_id, question_id) DO UPDATE SET mistake_count = excluded.mistake_count`)
+    .run(row.attempt_id, row.id, row.mistake_count)
 }
 
 /** 与答卷结果接口保持一致：历史损坏的作答 JSON 按未作答展示。 */
@@ -129,6 +145,7 @@ function mapRow(row: RawMistakeRow): MyMistakeQuestionDTO {
   const overrideScoreUnits = row.override_score_units === null ? null : Number(row.override_score_units)
   return {
     attemptId: row.attempt_id,
+    mistakeCount: row.mistake_count,
     examId: row.exam_id,
     examTitle: row.exam_title,
     examTimeZone: row.exam_time_zone,
@@ -163,7 +180,7 @@ export function listMyMistakes(
   const rows = db
     .prepare(
       `SELECT q.id AS question_id, q.position, q.type, q.stem, q.options_json, q.answer_definition_json,
-              q.explanation, q.max_score_units, q.scenario_json,
+              q.explanation, q.max_score_units, q.scenario_json, ${MISTAKE_COUNT},
               a.id AS attempt_id, a.exam_id, COALESCE(a.submitted_at, a.started_at) AS submitted_at,
               e.title AS exam_title, e.time_zone AS exam_time_zone,
               ans.answer_json, ans.auto_score_units, ans.override_score_units

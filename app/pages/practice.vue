@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { MAX_TITLE_CHARS } from '#shared/constants'
 import { BANK_QUESTION_TYPES, BANK_QUESTION_TYPE_LABELS, type BankQuestionType, type CandidateAnswer,
   type PaperListItem, type PracticeFeedback, type PracticeGroupFeedback, type PracticeQuestionGroup, type PracticeQueue } from '#shared/types'
 import type { AnswerProgress } from '~/utils/answer'
 
 useHead({ title: '知卷 · 刷题模式' })
-const settings = reactive({ types: [...BANK_QUESTION_TYPES] as BankQuestionType[], prioritizeMistakes: true,
+const settingsKey = 'zj.practice.settings'
+const settings = reactive({ types: [...BANK_QUESTION_TYPES] as BankQuestionType[], prioritizeMistakes: true, quantity: null as number | null,
   mode: 'answer' as 'answer' | 'hint' | 'review', source: 'random' as 'random' | 'paper', paperTitle: '' })
 const phase = ref<'setup' | 'practice' | 'summary'>('setup')
 const busy = ref(false)
@@ -90,7 +92,11 @@ const selection = computed(() => ({ types: [...settings.types],
   ...(byPaper.value ? { paperTitle: settings.paperTitle } : {}) }))
 const availability = reactive({ maximum: null as number | null, pending: false, error: '' })
 const requestedQuantity = ref<string | null>(null)
-const quantityText = computed(() => requestedQuantity.value ?? (availability.maximum ? String(availability.maximum) : ''))
+const quantityText = computed(() => {
+  if (requestedQuantity.value !== null) return requestedQuantity.value
+  const maximum = availability.maximum
+  return maximum ? String(Math.min(settings.quantity ?? maximum, maximum)) : ''
+})
 const quantity = computed(() => Number(quantityText.value))
 const canStart = computed(() => availability.maximum !== null && Number.isSafeInteger(quantity.value)
   && quantity.value > 0 && quantity.value <= availability.maximum)
@@ -98,15 +104,50 @@ const quantityError = computed(() => availability.maximum && requestedQuantity.v
   && quantityText.value && !canStart.value ? `请输入 1 至 ${availability.maximum} 的整数` : '')
 let countRequest = 0
 
-watch(byPaper, (enabled) => { if (enabled) void loadPapers() })
-watch(selection, () => {
-  error.value = ''
-  void refreshMaximum()
+function restoreSettings() {
+  let saved: unknown
+  try { saved = JSON.parse(localStorage.getItem(settingsKey) ?? 'null') }
+  catch { return }
+  if (!saved || typeof saved !== 'object') return
+  if ('types' in saved && Array.isArray(saved.types)) {
+    const types = new Set(saved.types)
+    const selected = BANK_QUESTION_TYPES.filter((type) => types.has(type))
+    if (selected.length) settings.types = selected
+  }
+  if ('source' in saved && saved.source === 'paper') settings.source = saved.source
+  if ('paperTitle' in saved && typeof saved.paperTitle === 'string' && saved.paperTitle.length <= MAX_TITLE_CHARS) {
+    settings.paperTitle = saved.paperTitle
+  }
+  if ('mode' in saved && (saved.mode === 'hint' || saved.mode === 'review')) settings.mode = saved.mode
+  if ('prioritizeMistakes' in saved && typeof saved.prioritizeMistakes === 'boolean') settings.prioritizeMistakes = saved.prioritizeMistakes
+  if ('quantity' in saved && typeof saved.quantity === 'number' && Number.isSafeInteger(saved.quantity) && saved.quantity > 0) {
+    settings.quantity = saved.quantity
+  }
+  if ('layout' in saved && saved.layout === 'paper') layout.value = saved.layout
+}
+
+onMounted(() => {
+  restoreSettings()
+  watch([settings, layout], () => {
+    try { localStorage.setItem(settingsKey, JSON.stringify({ ...settings, layout: layout.value })) }
+    catch { /* 浏览器禁用存储时，本页仍可正常练习。 */ }
+  })
+  watch(byPaper, (enabled) => { if (enabled) void loadPapers() }, { immediate: true })
+  watch(papers, (list) => {
+    if (list && !list.some((paper) => paper.title === settings.paperTitle)) settings.paperTitle = ''
+  })
+  watch(selection, () => {
+    error.value = ''
+    requestedQuantity.value = null
+    void refreshMaximum()
+  }, { immediate: true })
 })
-onMounted(() => { void refreshMaximum() })
 
 function setQuantity(value: string) {
-  if (/^\d*$/u.test(value)) requestedQuantity.value = value
+  if (!/^\d*$/u.test(value)) return
+  requestedQuantity.value = value
+  if (!value) settings.quantity = null
+  else if (canStart.value) settings.quantity = quantity.value
   error.value = ''
 }
 
@@ -229,7 +270,14 @@ async function start() {
     Object.assign(round, { index: 0, pages: [], elapsed: 0, exhausted: false })
     viewed.clear()
     paperSubmitted.value = false
-    layout.value = 'scroll'
+    if (layout.value === 'paper') {
+      try { await loadPaper() }
+      catch (cause) {
+        layout.value = 'scroll'
+        error.value = describeApiError(cause, '考卷读取失败，请重新开始刷题') + '。下次将以滚动模式打开。'
+        return
+      }
+    }
     phase.value = 'practice'
     if (!showAnswers.value) {
       startedAt = Date.now()
@@ -240,7 +288,7 @@ async function start() {
     if (cause instanceof ApiClientError && cause.code === 'VALIDATION_FAILED') await refreshMaximum()
   }
   finally { busy.value = false }
-  if (phase.value === 'practice') await loadGroup()
+  if (phase.value === 'practice' && layout.value === 'scroll') await loadGroup()
 }
 
 async function submit() {

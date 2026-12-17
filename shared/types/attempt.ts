@@ -85,6 +85,7 @@ export interface AttemptResultDTO {
 
 /** 个人错题集单题：本人已公开的未满分题目。只有填空题纳入未作答记录。 */
 export interface MyMistakeQuestionDTO extends Omit<QuestionResultDTO, 'blanks' | 'sourceRefs'> {
+  mistakeCount: number
   attemptId: string
   examId: string
   examTitle: string

@@ -181,6 +181,7 @@ async function remove(item?: Mistake): Promise<void> {
             <span class="mk__position">第 {{ item.position }} 题</span>
           </template>
           <el-tag size="small" effect="plain">{{ QUESTION_TYPE_LABELS[item.type] }}</el-tag>
+          <el-tag size="small" :type="item.mistakeCount ? 'warning' : 'info'" effect="plain">错题计数 {{ item.mistakeCount }}</el-tag>
           <template v-if="'attemptId' in item">
             <el-tag v-if="item.manualReviewed" size="small" type="warning" effect="plain">人工复核</el-tag>
             <span class="mk__score zj-tabular">

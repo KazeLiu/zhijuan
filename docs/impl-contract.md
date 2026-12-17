@@ -786,6 +786,8 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 
 `source=practice` 读取独立的 `practice_mistakes`。刷题提交后未答对的题按姓名、题库条目与子题位置保存最近一次错答快照。考试、团队错题统计及组卷沿用正式考试的数据。
 
+两类记录都返回 `mistakeCount`。迁移 020 将刷题错题计数默认为 1，考试错题按答卷和题目从 `exam_mistake_counts` 取值，无记录时为 1。刷题提交按实际批改的子题更新本人对应记录，答错加 1、答对减 1，最低 0。计数为 0 仍可查看。随机刷题优先使用正计数，同一题库条目取最高计数作为抽题权重，具体分配见 [从题库刷题](json-question-bank.md#从题库刷题)。
+
 `DELETE /api/me/mistakes` 保留单条请求 `{ id, attemptId? }`，批量请求用 `{ items: [{ id, attemptId? }] }`。考试错题须带 `attemptId`，刷题错题只传 `id`；一批只接受一种来源。服务端校验整批后在同一事务内按会话姓名限定记录，返回 `{ ok: true, deletedCount }`，其中 `deletedCount` 为实际移除条数。考试错题只写入个人隐藏标记，刷题错题删除个人快照。个人列表和错题优先不再读取这些记录，原答卷和管理员统计不变。
 
 入口页在共享会话切换到已登录姓名后清理旧身份缓存、同步入口会话并主动加载场次，不依赖随后可能已卸载的登录卡片事件。管理员登录直接使用登录响应的 `landing` 跳转。

@@ -4,8 +4,8 @@ import { TRUE_FALSE_OPTIONS } from '../../shared/constants'
 import type { PracticeFeedback, PracticeGroupFeedback, PracticeItemRef, PracticeQuestionGroup, PracticeQueue } from '../../shared/types/practice'
 import { BANK_QUESTION_TYPES, type QuestionContentInput } from '../../shared/types/question-bank'
 import type { CandidateAnswer, QuestionOption } from '../../shared/types/question'
-import { listMyMistakePracticeQuestions, type PracticeExamQuestion } from '../db/queries/mistakes'
-import { listPracticeMistakeBankIds, savePracticeMistake } from '../db/queries/practice-mistakes'
+import { listMyMistakePracticeQuestions, updateExamMistakeCount, type PracticeExamQuestion } from '../db/queries/mistakes'
+import { decreasePracticeMistakeCount, practiceMistakeWeights, savePracticeMistake } from '../db/queries/practice-mistakes'
 import { countBankRecords, findBankRecord, findBankRecords, listBankRecords, type BankRecord } from '../db/queries/question-bank'
 import { withTransaction } from '../utils/db'
 import { throwApi } from '../utils/respond'
@@ -15,24 +15,33 @@ import { paperQuestionKey } from './paper-question-keys'
 import { readPaperTitle } from './paper-sources'
 import { listOrderedPaperBankRecords } from './papers'
 
-function makeExamIndex(rows: PracticeExamQuestion[]) {
-  const quizIds = new Set<string>()
-  const bankIds = new Set<string>()
-  const key = new Set<string>()
-  for (const row of rows) {
-    quizIds.add(row.id)
-    if (row.source_bank_item_id) bankIds.add(row.source_bank_item_id)
-    const options = row.type === 'true_false' ? [] : JSON.parse(row.options_json) as QuestionOption[]
-    key.add(paperQuestionKey(row.stem, options.map((option) => option.text)))
+function examMistakeLookup(db: DatabaseSync, name: string, now: number) {
+  const index = new Map<string, PracticeExamQuestion[]>()
+  function add(key: string, row: PracticeExamQuestion) {
+    const matches = index.get(key)
+    if (matches) matches.push(row)
+    else index.set(key, [row])
   }
-  return { quizIds, bankIds, key }
-}
-
-function examIndexContains(index: ReturnType<typeof makeExamIndex>, item: BankRecord) {
-  if (index.bankIds.has(item.id) || (item.originQuestionId && index.quizIds.has(item.originQuestionId))) return true
-  return (item.scenario?.questions ?? [item])
-    .some((question) => index.key.has(paperQuestionKey(question.stem,
-      question.type === 'true_false' ? [] : question.options.map((option) => option.text))))
+  for (const row of listMyMistakePracticeQuestions(db, name, now)) {
+    if (row.source_bank_item_id) add(`bank:${row.source_bank_item_id}:${row.part_index}`, row)
+    add(`origin:${row.id}`, row)
+    const options = row.type === 'true_false' ? [] : JSON.parse(row.options_json) as QuestionOption[]
+    add(paperQuestionKey(row.stem, options.map((option) => option.text)), row)
+  }
+  return (item: BankRecord, partIndex: number) => {
+    const matches = new Set(index.get(`bank:${item.id}:${partIndex}`))
+    if (!index.size) return matches
+    if (item.originQuestionId && !item.scenario) {
+      for (const row of index.get(`origin:${item.originQuestionId}`) ?? []) matches.add(row)
+    }
+    const part = item.scenario?.questions[partIndex] ?? item
+    const key = paperQuestionKey(part.stem, part.type === 'true_false' ? [] : part.options.map((option) => option.text))
+    for (const row of index.get(key) ?? []) {
+      // 同组子题可能题面相同，来源明确时只更新对应位置。
+      if (row.source_bank_item_id !== item.id) matches.add(row)
+    }
+    return matches
+  }
 }
 
 function shuffled<T>(items: T[]): T[] {
@@ -47,6 +56,32 @@ function shuffled<T>(items: T[]): T[] {
 
 function practiceRef(item: BankRecord): PracticeItemRef {
   return { id: item.id, expectedVersion: item.version, count: item.scenario?.questions.length ?? 1 }
+}
+
+function prioritizePracticeItems(db: DatabaseSync, name: string, now: number, items: BankRecord[], limit: number) {
+  const examMistakes = examMistakeLookup(db, name, now)
+  const weights = practiceMistakeWeights(db, name)
+  const priority: Array<{ item: BankRecord; rank: number }> = []
+  const rest: BankRecord[] = []
+  for (const item of items) {
+    // 同一题的不同来源和情景子题只占一个名额，按其中最高计数抽取。
+    let weight = weights.get(item.id) ?? 0
+    for (let i = 0; i < (item.scenario?.questions.length ?? 1); i++) {
+      for (const row of examMistakes(item, i)) weight = Math.max(weight, row.mistake_count)
+    }
+    if (!weight) rest.push(item)
+    else {
+      // 指数分布的随机排序实现按权重无放回抽样。
+      const uniform = (randomInt(2 ** 32) + 1) / (2 ** 32 + 1)
+      priority.push({ item, rank: -Math.log(uniform) / weight })
+    }
+  }
+  priority.sort((a, b) => a.rank - b.rank)
+  const normalCount = limit / 5
+  const mix = limit < priority.length && Number.isInteger(normalCount) && rest.length >= normalCount
+  const wrongCount = mix ? limit - normalCount : Math.min(priority.length, limit)
+  const selected = priority.slice(0, wrongCount).map(({ item }) => item)
+  return wrongCount === limit ? selected : selected.concat(shuffled(rest).slice(0, limit - wrongCount))
 }
 
 function readPracticeSource({ types, paperTitle }: Record<string, unknown>) {
@@ -89,16 +124,10 @@ export function startPractice(db: DatabaseSync, name: string, body: Record<strin
     return { items: items.slice(0, limit).map(practiceRef) }
   }
   if (typeof prioritizeMistakes !== 'boolean') throwApi('VALIDATION_FAILED', '缺少是否优先做错题的设置')
-  const mistakeIndex = prioritizeMistakes ? makeExamIndex(listMyMistakePracticeQuestions(db, name, now)) : null
-  if (mistakeIndex) {
-    for (const id of listPracticeMistakeBankIds(db, name)) mistakeIndex.bankIds.add(id)
-  }
-  const priority: BankRecord[] = [], rest: BankRecord[] = []
-  for (const item of items) {
-    if (mistakeIndex && examIndexContains(mistakeIndex, item)) priority.push(item)
-    else rest.push(item)
-  }
-  return { items: [...shuffled(priority), ...shuffled(rest)].slice(0, limit).map(practiceRef) }
+  const selected = prioritizeMistakes
+    ? prioritizePracticeItems(db, name, now, items, limit)
+    : shuffled(items).slice(0, limit)
+  return { items: selected.map(practiceRef) }
 }
 
 function readPracticeRef(body: Record<string, unknown>) {
@@ -164,7 +193,7 @@ export function readPracticePaperQuestions(db: DatabaseSync, body: Record<string
   return readPracticeSheet(db, body.items).map(({ available }) => available && readPracticeQuestions(available, body.showAnswers === true))
 }
 
-function gradePracticePart(id: string, part: QuestionContentInput, raw: unknown) {
+function gradePracticePart(id: string, index: number, part: QuestionContentInput, raw: unknown) {
   const question = {
     ...part, id, maxScoreUnits: Math.max(1, part.answerDefinition.blanks.length),
     options: part.type === 'true_false' ? TRUE_FALSE_OPTIONS.map((option) => ({ ...option })) : part.options,
@@ -174,14 +203,27 @@ function gradePracticePart(id: string, part: QuestionContentInput, raw: unknown)
   const correct = gradeAnswer(question, answer) === question.maxScoreUnits
   const feedback: PracticeFeedback = { correct, explanation: part.explanation,
     correctAnswer: { optionIds: part.answerDefinition.correctOptionIds, blanks: part.answerDefinition.blanks } }
-  return { feedback, part, options: question.options, answer }
+  return { index, feedback, part, options: question.options, answer }
 }
 
-function saveWrongPart(db: DatabaseSync, name: string, item: BankRecord, index: number,
-  { part, options, answer, feedback }: ReturnType<typeof gradePracticePart>, now: number) {
-  savePracticeMistake(db, name, item.id, index, {
-    submittedAt: now, type: part.type, stem: part.stem, scenario: practiceScenario(item, index),
-    options, userAnswer: answer, correctAnswer: feedback.correctAnswer, explanation: part.explanation,
+function savePracticeResults(db: DatabaseSync, name: string, now: number,
+  groups: Array<{ item: BankRecord; results: Array<ReturnType<typeof gradePracticePart> | null> } | null>) {
+  withTransaction(db, () => {
+    const examMistakes = examMistakeLookup(db, name, now)
+    for (const group of groups) {
+      if (!group) continue
+      const { item, results } = group
+      for (const result of results) {
+        if (!result) continue
+        const { index, part, options, answer, feedback } = result
+        for (const row of examMistakes(item, index)) updateExamMistakeCount(db, row, feedback.correct)
+        if (feedback.correct) decreasePracticeMistakeCount(db, name, item.id, index)
+        else savePracticeMistake(db, name, item.id, index, {
+          submittedAt: now, type: part.type, stem: part.stem, scenario: practiceScenario(item, index),
+          options, userAnswer: answer, correctAnswer: feedback.correctAnswer, explanation: part.explanation,
+        })
+      }
+    }
   })
 }
 
@@ -190,20 +232,20 @@ export function checkPracticeAnswer(db: DatabaseSync, name: string, body: Record
   const index = typeof body.index === 'number' && Number.isInteger(body.index) ? body.index : -1
   const part = parts[index]
   if (!part) throwApi('VALIDATION_FAILED', '题目序号无效')
-  const result = gradePracticePart(item.id, part, body.answer)
-  if (!result.feedback.correct) withTransaction(db, () => saveWrongPart(db, name, item, index, result, now))
+  const result = gradePracticePart(item.id, index, part, body.answer)
+  savePracticeResults(db, name, now, [{ item, results: [result] }])
   return result.feedback
 }
 
 export function checkPracticeGroup(db: DatabaseSync, name: string, body: Record<string, unknown>, now: number): PracticeGroupFeedback {
   const group = gradePracticeGroup(practiceItem(db, body), body.answers, false)
-  if (!group.feedback.correct) withTransaction(db, () => saveWrongGroup(db, name, group, now))
+  savePracticeResults(db, name, now, [group])
   return group.feedback
 }
 
 function gradePracticeGroup({ item, parts }: ReturnType<typeof practiceItem>, answers: unknown, sheet: boolean) {
   if (!Array.isArray(answers) || answers.length !== parts.length) throwApi('ANSWER_INVALID', '请答完本题再提交')
-  const results = parts.map((part, index) => sheet && answers[index] === null ? null : gradePracticePart(item.id, part, answers[index]))
+  const results = parts.map((part, index) => sheet && answers[index] === null ? null : gradePracticePart(item.id, index, part, answers[index]))
   if (!results.some(Boolean)) throwApi('ANSWER_INVALID', '请先作答')
   const feedback: PracticeGroupFeedback = {
     correct: results.every((result) => !result || result.feedback.correct),
@@ -212,16 +254,8 @@ function gradePracticeGroup({ item, parts }: ReturnType<typeof practiceItem>, an
   return { item, results, feedback }
 }
 
-function saveWrongGroup(db: DatabaseSync, name: string, group: ReturnType<typeof gradePracticeGroup>, now: number) {
-  group.results.forEach((result, index) => {
-    if (result && !result.feedback.correct) saveWrongPart(db, name, group.item, index, result, now)
-  })
-}
-
 export function checkPracticePaper(db: DatabaseSync, name: string, body: Record<string, unknown>, now: number): Array<PracticeGroupFeedback | null> {
   const groups = readPracticeSheet(db, body.items).map(({ available, answers }) => available && gradePracticeGroup(available, answers, true))
-  withTransaction(db, () => {
-    for (const group of groups) if (group && !group.feedback.correct) saveWrongGroup(db, name, group, now)
-  })
+  savePracticeResults(db, name, now, groups)
   return groups.map((group) => group?.feedback ?? null)
 }

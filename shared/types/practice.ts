@@ -27,6 +27,7 @@ export interface PracticeGroupFeedback {
 
 export interface PracticeMistakeDTO extends Pick<QuestionResultDTO,
   'id' | 'type' | 'stem' | 'options' | 'scenario' | 'correctAnswer' | 'explanation'> {
+  mistakeCount: number
   submittedAt: number
   userAnswer: CandidateAnswer
 }
