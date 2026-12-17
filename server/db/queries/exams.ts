@@ -67,6 +67,8 @@ export function parseBlueprint(raw: string): BlueprintDTO {
       multipleChoice: toCount(value.multipleChoice),
       trueFalse: toCount(value.trueFalse),
       fillBlank: toCount(value.fillBlank),
+      scenario: toCount(value.scenario),
+      ...(value.scoring === 'rolling_fixed' ? { scoring: value.scoring } : {}),
       difficulty: value.difficulty === 'easy' || value.difficulty === 'hard' ? value.difficulty : 'normal',
       extraPrompt: typeof value.extraPrompt === 'string' ? value.extraPrompt : '',
     }
@@ -395,5 +397,8 @@ export function endExamRow(db: DatabaseSync, id: string, expectedVersion: number
 }
 
 export function deleteExamRow(db: DatabaseSync, id: string): void {
+  db.prepare('UPDATE library_files SET origin_exam_id = NULL WHERE origin_exam_id = ?').run(id)
+  db.prepare('UPDATE question_bank_items SET origin_exam_id = NULL, origin_question_id = NULL WHERE origin_exam_id = ?').run(id)
+  db.prepare('DELETE FROM attempts WHERE exam_id = ?').run(id)
   db.prepare('DELETE FROM exams WHERE id = ?').run(id)
 }

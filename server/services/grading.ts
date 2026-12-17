@@ -1,5 +1,4 @@
 import {
-  CHOICE_OPTION_IDS,
   MAX_BLANK_ANSWER_CHARS,
   MAX_EXPLANATION_CHARS,
   MAX_OPTION_TEXT_CHARS,
@@ -14,12 +13,15 @@ import type {
   QuestionType,
   SourceRef,
 } from '../../shared/types/question'
+import { normalizeBlank } from '../../shared/utils/blank-answer'
 import { ApiFailure } from '../utils/respond'
+
+export { normalizeBlank }
 
 /* ------------------------------ 计分单位与配分（§7.2） ------------------------------ */
 
 /**
- * 配分算法唯一实现：把 totalUnits 尽量均分到 count 份，余数从前往后各加 1。
+ * 等分算法：普通试卷按整卷均分，填空题按题内空位均分；固定滚动试卷另按题型配分。
  * 合计恒等于 totalUnits。
  */
 export function allocateUnits(totalUnits: number, count: number): number[] {
@@ -43,11 +45,6 @@ export function countTextChars(value: string): number {
 }
 
 /* ------------------------------ 填空归一化与判分（§7.3） ------------------------------ */
-
-/** 填空归一化（§7.3）：NFC + 去两端空白 + 内部连续空白折叠 + 小写。历史 caseSensitive 标志一律忽略 */
-export function normalizeBlank(input: string): string {
-  return input.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase()
-}
 
 export interface GradableQuestion {
   id: string
@@ -180,14 +177,14 @@ export interface StructureIssue {
 }
 
 function checkChoiceOptions(options: QuestionOption[]): StructureIssue | null {
-  if (options.length !== CHOICE_OPTION_IDS.length) {
-    return { field: 'options', reason: '选择题必须恰好 4 个选项' }
+  if (options.length < 2 || options.length > 26) {
+    return { field: 'options', reason: '选择题需要 2–26 个选项' }
   }
-  for (let index = 0; index < CHOICE_OPTION_IDS.length; index += 1) {
-    const expectedId = CHOICE_OPTION_IDS[index]
+  for (let index = 0; index < options.length; index += 1) {
+    const expectedId = String.fromCharCode(65 + index)
     const option = options[index]
     if (!option || option.id !== expectedId) {
-      return { field: 'options', reason: '选项 ID 必须依次为 A、B、C、D' }
+      return { field: 'options', reason: '选项 ID 必须依次为 A、B、C……' }
     }
     if (option.text.trim() === '') return { field: 'options', reason: '选项文本不能为空' }
     if (countTextChars(option.text) > MAX_OPTION_TEXT_CHARS) {
@@ -223,7 +220,6 @@ export function findQuestionContentIssue(question: Omit<QuestionStructureCandida
   if (countTextChars(question.stem) > MAX_STEM_CHARS) {
     return { field: 'stem', reason: `题干不能超过 ${MAX_STEM_CHARS} 字` }
   }
-  if (question.explanation.trim() === '') return { field: 'explanation', reason: '解析不能为空' }
   if (countTextChars(question.explanation) > MAX_EXPLANATION_CHARS) {
     return { field: 'explanation', reason: `解析不能超过 ${MAX_EXPLANATION_CHARS} 字` }
   }
@@ -247,8 +243,8 @@ export function findQuestionContentIssue(question: Omit<QuestionStructureCandida
       }
       return null
     }
-    if (correctOptionIds.length < 2 || correctOptionIds.length > 3) {
-      return { field: 'answerDefinition', reason: '多选题正确选项必须是 2 到 3 个' }
+    if (correctOptionIds.length < 2) {
+      return { field: 'answerDefinition', reason: '多选题至少需要两个正确选项' }
     }
     return null
   }
@@ -305,7 +301,6 @@ export function findQuestionContentIssue(question: Omit<QuestionStructureCandida
 export function findQuestionStructureIssue(question: QuestionStructureCandidate): StructureIssue | null {
   const contentIssue = findQuestionContentIssue(question)
   if (contentIssue) return contentIssue
-  if (question.sourceRefs.length === 0) return { field: 'sourceRefs', reason: '至少需要一条资料引用' }
   for (const [index, ref] of question.sourceRefs.entries()) {
     if (typeof ref.documentId !== 'string' || ref.documentId === '') {
       return { field: 'sourceRefs', reason: `第 ${index + 1} 条引用缺少资料` }

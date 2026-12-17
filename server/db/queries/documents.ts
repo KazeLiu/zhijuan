@@ -200,6 +200,12 @@ export function deleteDocumentRow(db: DatabaseSync, documentId: string): void {
   db.prepare('DELETE FROM documents WHERE id = ?').run(documentId)
 }
 
+/** 库条目删除后，原件仍可能被多个场次的资料快照共用。 */
+export function storagePathInUse(db: DatabaseSync, storagePath: string): boolean {
+  return Boolean(db.prepare(`SELECT id FROM documents WHERE storage_path = ?
+    UNION ALL SELECT id FROM library_files WHERE storage_path = ? LIMIT 1`).get(storagePath, storagePath))
+}
+
 /** 全文字符数（不含段间分隔符），用于预览的总字数 */
 export function getDocumentText(db: DatabaseSync, documentId: string): string {
   return listSegments(db, documentId)

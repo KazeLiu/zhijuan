@@ -16,6 +16,9 @@ export interface BlueprintDTO {
   multipleChoice: number
   trueFalse: number
   fillBlank: number
+  scenario: number
+  /** 仅新生成的固定计分滚动场次带此快照；旧场次保持原配分。 */
+  scoring?: 'rolling_fixed'
   difficulty: Difficulty
   /** 出题补充说明，可为空字符串 */
   extraPrompt: string
@@ -26,12 +29,13 @@ export const EMPTY_BLUEPRINT: BlueprintDTO = {
   multipleChoice: 0,
   trueFalse: 0,
   fillBlank: 0,
+  scenario: 0,
   difficulty: 'normal',
   extraPrompt: '',
 }
 
 export function blueprintTotal(blueprint: BlueprintDTO): number {
-  return blueprint.singleChoice + blueprint.multipleChoice + blueprint.trueFalse + blueprint.fillBlank
+  return blueprint.singleChoice + blueprint.multipleChoice + blueprint.trueFalse + blueprint.fillBlank + (blueprint.scenario ?? 0)
 }
 
 /** 考生可见的场次信息 */
@@ -90,8 +94,10 @@ export interface ExamAdminDTO {
   blueprint: BlueprintDTO
   version: number
   questionCount: number
-  /** 已存在答卷（含进行中）时不允许撤回/删除 */
+  /** 已存在答卷（含进行中）时不允许撤回 */
   attemptCount: number
+  /** 仍可继续作答的未交卷人数；暂停或提前结束后仍可继续至原截止时间。 */
+  inProgressAttemptCount: number
   documents: DocumentDTO[]
   questions: QuestionAdminDTO[]
   /** 进行中的出题任务（queued|running），没有则为 null */

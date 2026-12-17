@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 管理端概览（契约 §9.2 / §8.4）：当前场次、下一场、草稿与已发布数量、待重试失败任务 */
+/** 管理端概览：当前场次、下一场及发布状态。 */
 import type { AdminOverviewDTO } from '#shared/types'
 
 definePageMeta({ layout: 'admin' })
@@ -54,13 +54,6 @@ function examTimeZoneFallback(): string {
           <p class="overview__stat-label zj-muted">已发布场次</p>
           <p class="overview__stat-value zj-tabular">{{ data.publishedCount }}</p>
           <NuxtLink to="/admin/exams?status=published" class="overview__stat-link">查看已发布</NuxtLink>
-        </el-card>
-        <el-card shadow="never" class="overview__stat">
-          <p class="overview__stat-label zj-muted">失败待重试任务</p>
-          <p class="overview__stat-value zj-tabular" :class="{ 'overview__stat-value--warn': data.failedJobCount > 0 }">
-            {{ data.failedJobCount }}
-          </p>
-          <span class="zj-muted overview__stat-hint">在对应场次详情页点「重试」</span>
         </el-card>
       </div>
 
@@ -134,7 +127,7 @@ function examTimeZoneFallback(): string {
 <style scoped>
 .overview__stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: var(--zj-section-gap);
 }

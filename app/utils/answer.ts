@@ -2,11 +2,11 @@
  * 考生答案的规范化、比较与可读描述（契约 §7.3 / §8.3）。
  * 前端只做展示与基本校验，判分一律以服务端为准。
  */
-import type { AnswerMap, CandidateAnswer, CandidateQuestion, QuestionOption, QuestionType } from '#shared/types'
+import type { AnswerMap, BankQuestionType, CandidateAnswer, CandidateQuestion, QuestionOption, QuestionResultDTO, QuestionType } from '#shared/types'
 import { TRUE_FALSE_OPTIONS } from '#shared/constants'
 
 /** 填空标识只用于数据关联，题面统一显示下划线。 */
-export function formatQuestionStem(stem: string, type: QuestionType): string {
+export function formatQuestionStem(stem: string, type: BankQuestionType): string {
   return type === 'fill_blank' ? stem.replace(/\{\{\s*b\d+\s*\}\}/gu, '_____') : stem
 }
 
@@ -64,10 +64,9 @@ export function optionText(options: QuestionOption[], optionId: string): string 
   return options.find((option) => option.id === optionId)?.text ?? optionId
 }
 
-/** 判断题没有下发选项时的兜底文本 */
+/** 判断题结果使用固定中文文案。 */
 function trueFalseText(optionId: string): string {
-  const matched = TRUE_FALSE_OPTIONS.find((option) => option.id === optionId)
-  return matched?.text ?? optionId
+  return TRUE_FALSE_OPTIONS.find((option) => option.id === optionId)?.text ?? '—'
 }
 
 export interface AnswerQuestionLike {
@@ -86,13 +85,7 @@ export function describeAnswer(question: AnswerQuestionLike, answer: CandidateAn
   }
   const ids = answer.selectedOptionIds ?? []
   if (ids.length === 0) return '未作答'
-  return ids
-    .map((optionId) =>
-      question.type === 'true_false' && question.options.length === 0
-        ? trueFalseText(optionId)
-        : optionText(question.options, optionId),
-    )
-    .join('、')
+  return ids.map((id) => question.type === 'true_false' ? trueFalseText(id) : optionText(question.options, id)).join('、')
 }
 
 /** 正确答案的可读描述（结果页、管理端共用） */
@@ -109,16 +102,38 @@ export function describeCorrectAnswer(
       .join('；')
   }
   if (correctOptionIds.length === 0) return '—'
-  return correctOptionIds
-    .map((optionId) =>
-      type === 'true_false' && options.length === 0 ? trueFalseText(optionId) : optionText(options, optionId),
-    )
-    .join('、')
+  return correctOptionIds.map((id) => type === 'true_false' ? trueFalseText(id) : optionText(options, id)).join('、')
+}
+
+type ReviewQuestion = Pick<QuestionResultDTO, 'type' | 'options' | 'userAnswer' | 'correctAnswer'>
+
+export function describeReviewAnswer(question: ReviewQuestion): string {
+  const { userAnswer: answer, correctAnswer: { blanks } } = question
+  if (!answer || isAnswerEmpty(answer)) return '未作答'
+  if (answer.type === 'fill_blank') return blanks.map(({ id }) => answer.values[id]?.trim() || '—').join('；')
+  if (answer.type === 'true_false') return describeAnswer(question, answer)
+  return [...answer.selectedOptionIds].sort().join('')
+}
+
+export function describeReviewCorrectAnswer({ type, options, correctAnswer }: ReviewQuestion): string {
+  const { optionIds, blanks } = correctAnswer
+  if (type === 'fill_blank') return blanks.map(({ acceptedAnswers }) => acceptedAnswers.join(' / ') || '—').join('；') || '—'
+  if (type === 'true_false') return describeCorrectAnswer(type, options, optionIds, blanks)
+  return [...optionIds].sort().join('') || '—'
 }
 
 /** 已作答题数 */
 export function countAnswered(questions: CandidateQuestion[], answers: AnswerMap): number {
   return questions.filter((question) => !isAnswerEmpty(answers[question.id] ?? null)).length
+}
+
+export type AnswerProgress = 'unanswered' | 'partial' | 'answered'
+
+export function answerProgress(question: CandidateQuestion, answer: CandidateAnswer | null | undefined): AnswerProgress {
+  if (!answer || isAnswerEmpty(answer)) return 'unanswered'
+  if (answer.type === 'fill_blank' && question.blanks.some(({ id }) => !answer.values[id]?.trim())) return 'partial'
+  if (answer.type === 'multiple_choice' && answer.selectedOptionIds.length === 1) return 'partial'
+  return 'answered'
 }
 
 /** 生成提交用的完整快照：每道题都出现，未作答为 null */

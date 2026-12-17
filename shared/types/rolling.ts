@@ -3,6 +3,7 @@ import type { BankAvailabilityDTO, BankFilters } from './question-bank'
 
 export interface RollingConfig {
   enabled: boolean
+  usePaperList: boolean
   title: string
   instructions: string
   timeZone: string
@@ -16,9 +17,14 @@ export interface RollingConfig {
 export interface RollingRunDTO {
   date: string
   examId: string | null
+  sourcePaperTitle: string | null
   status: 'succeeded' | 'failed'
   errorMessage: string
   createdAt: number
+}
+
+export interface RollingAvailability extends BankAvailabilityDTO {
+  sourcePaperTitle: string | null
 }
 
 export interface RollingDTO {
@@ -27,5 +33,5 @@ export interface RollingDTO {
   today: RollingRunDTO | null
   recent: RollingRunDTO[]
   nextRunAt: number | null
-  availability: BankAvailabilityDTO
+  availability: RollingAvailability
 }

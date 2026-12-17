@@ -315,6 +315,12 @@ async function submitGrade() {
               </el-button>
             </header>
 
+            <div v-if="question.scenario" class="zj-attempt-admin__material">
+              情景材料
+              <span class="zj-muted">第 {{ question.scenario.index }} / {{ question.scenario.total }} 小题</span>
+              <p class="zj-attempt-admin__material-body">{{ question.scenario.material }}</p>
+            </div>
+
             <p class="zj-attempt-admin__stem">{{ formatQuestionStem(question.stem, question.type) }}</p>
 
             <dl class="zj-attempt-admin__answers">
@@ -515,6 +521,27 @@ async function submitGrade() {
 
 .zj-attempt-admin__stem {
   margin: 12px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.zj-attempt-admin__material {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--zj-radius);
+  background: var(--zj-surface-muted);
+  border: 1px solid var(--zj-border);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--zj-text-muted);
+}
+
+.zj-attempt-admin__material-body {
+  margin: 8px 0 0;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.75;
+  color: var(--zj-text);
   white-space: pre-wrap;
   word-break: break-word;
 }

@@ -8,6 +8,8 @@ export default defineNuxtConfig({
   elementPlus: {
     // 使用中文语言包，组件文案（分页、上传、日期选择等）与产品一致
     importStyle: 'css',
+    // 让程序化弹窗和抽屉共用应用的层级计数器。
+    installMethods: ['ElMessageBox', 'ElMessage'],
   },
 
   css: ['~/assets/styles/main.css'],
@@ -50,6 +52,9 @@ export default defineNuxtConfig({
     // 会话 Cookie 名与有效期（天），见 docs/impl-contract.md §4
     sessionCookieName: 'zj_session',
     sessionTtlDays: 7,
+    conversionModelBaseUrl: '',
+    conversionModelId: '',
+    conversionModelApiKey: '',
     public: {},
   },
 })

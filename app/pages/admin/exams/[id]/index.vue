@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * 场次详情（契约 §9.2 / §10.5 + docs/lifecycle-contract.md §3）：
- * 基本信息 → 资料 → 题数与难度 → 出题 → 题目编辑 → 公开策略 → 发布 → 暂停/继续/结束。
+ * 基本信息 → 试卷题量 → 题库组卷 → 题目编辑 → 公开策略 → 发布 → 暂停/继续/结束。
  */
-import type { ExamAdminDTO, SettingsDTO } from '#shared/types'
+import type { ExamAdminDTO } from '#shared/types'
 
 definePageMeta({ layout: 'admin' })
 
@@ -11,7 +11,6 @@ const route = useRoute()
 const examId = computed(() => String(route.params.id ?? ''))
 const bankBusy = ref(false)
 const edits = reactive({ basics: false, blueprint: false, questions: false, policy: false })
-const hasUnsaved = computed(() => Object.values(edits).some(Boolean))
 useHead({ title: '知卷 · 场次详情' })
 
 const { data: exam, error, pending, refresh } = await useAsyncData<ExamAdminDTO>(
@@ -20,27 +19,8 @@ const { data: exam, error, pending, refresh } = await useAsyncData<ExamAdminDTO>
   { server: false, watch: [examId] },
 )
 
-const { data: settings } = await useAsyncData<SettingsDTO | null>(
-  'zj-admin-settings-for-exam',
-  async () => {
-    try {
-      return await apiFetch<SettingsDTO>('/api/admin/settings', { silent: true })
-    } catch {
-      return null
-    }
-  },
-  { server: false },
-)
-
 const forbidden = computed(() => error.value instanceof ApiClientError && error.value.code === 'FORBIDDEN')
 const notFound = computed(() => error.value instanceof ApiClientError && error.value.code === 'NOT_FOUND')
-
-const modelReady = computed(() => {
-  const current = settings.value
-  if (!current) return false
-  // API Key 可选：内网无鉴权的模型端点只需 Base URL 与模型
-  return Boolean(current.baseUrl) && Boolean(current.modelId)
-})
 
 /** 草稿可编辑全部内容 */
 const isDraft = computed(() => exam.value?.status === 'draft')
@@ -51,13 +31,8 @@ const isEnded = computed(() => Boolean(exam.value?.endedAt))
 const isOpen = computed(() => exam.value?.phase === 'open')
 /** 基本信息与题目内容：草稿或暂停中可改 */
 const contentEditable = computed(() => isDraft.value || isPaused.value)
-/** 资料、组卷与出题（含题目结构）：只有草稿可改（契约 §3.3） */
+/** 组卷与题目结构：只有草稿可改（契约 §3.3） */
 const structureEditable = computed(() => isDraft.value)
-
-const jobActive = computed(() => {
-  const job = exam.value?.activeJob
-  return Boolean(job && isJobActive(job.status))
-})
 
 const {
   canPause,
@@ -92,7 +67,6 @@ function reload(): void {
         <NuxtLink v-if="exam" :to="`/admin/exams/${exam.id}/results`">
           <el-button type="primary">成绩汇总</el-button>
         </NuxtLink>
-        <NuxtLink v-if="exam" :to="`/admin/exams/${exam.id}/blank-corrections`"><el-button>填空答案纠错</el-button></NuxtLink>
         <el-button :loading="pending" :disabled="bankBusy" @click="reload">刷新</el-button>
       </template>
     </PageHeader>
@@ -112,7 +86,7 @@ function reload(): void {
     <template v-else-if="exam">
       <div v-if="isPaused" class="exam-detail__banner">
         <el-alert type="warning" :closable="false" show-icon title="场次已暂停：考生暂时不能进入作答，进行中的答卷仍可提交。">
-          <template #default>暂停中只能修改基本信息与题目内容，组卷与出题不可编辑。</template>
+          <template #default>暂停中只能修改基本信息与题目内容，组卷不可编辑。</template>
         </el-alert>
       </div>
       <div v-else-if="isOpen" class="exam-detail__banner">
@@ -122,31 +96,25 @@ function reload(): void {
           show-icon
           title="场次开放中：本页只读，考生正在作答，不能修改题目与基本信息。"
         >
-          <template #default>需要修改内容请先点上方「暂停考试」；暂停期间可以改基本信息与题目，组卷与出题仍不可编辑。</template>
+          <template #default>需要修改内容请先点上方「暂停考试」；暂停期间可以改基本信息与题目，组卷仍不可编辑。</template>
         </el-alert>
       </div>
       <div v-else-if="isEnded" class="exam-detail__banner">
         <el-alert type="info" :closable="false" show-icon title="场次已结束：考生不能再进入，进行中的答卷仍可提交，成绩汇总仍可导出。" />
       </div>
-      <div v-if="jobActive" class="exam-detail__banner">
-        <el-alert type="info" :closable="false" show-icon title="出题任务进行中，可在下方「题数与难度」卡片查看实时进度。" />
-      </div>
 
-      <AdminBasicsCard :exam="exam" :locked="!contentEditable || jobActive || bankBusy" @changed="reload" @dirty-change="edits.basics = $event" />
-      <AdminDocumentsCard :exam="exam" :locked="!structureEditable || jobActive || bankBusy" @changed="reload" />
-      <AdminBlueprintCard :exam="exam" :model-ready="modelReady" :locked="!structureEditable || bankBusy" @changed="reload" @dirty-change="edits.blueprint = $event">
+      <AdminBasicsCard :exam="exam" :locked="!contentEditable || bankBusy" @changed="reload" @dirty-change="edits.basics = $event" />
+      <AdminBlueprintCard :exam="exam" :locked="!structureEditable || bankBusy" @changed="reload" @dirty-change="edits.blueprint = $event">
         <template #question-bank>
-          <AdminBankApplyCard :exam="exam" :locked="!structureEditable || jobActive || pending" :unsaved="hasUnsaved" @applied="exam = $event" @busy-change="bankBusy = $event" />
+          <AdminBankApplyCard :exam="exam" :locked="!structureEditable || pending" @changed="reload" />
         </template>
       </AdminBlueprintCard>
       <AdminQuestionsCard
         :exam="exam"
-        :locked="!contentEditable || jobActive || bankBusy"
+        :locked="!contentEditable || bankBusy"
         :structure-locked="isPaused"
-        :external-busy="bankBusy || pending"
         @changed="reload"
         @dirty-change="edits.questions = $event"
-        @bank-busy-change="bankBusy = $event"
       />
       <AdminPublishCard :exam="exam" :external-busy="bankBusy" @changed="reload" @dirty-change="edits.policy = $event" />
     </template>

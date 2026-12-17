@@ -33,7 +33,7 @@ export const MAX_TOTAL_DOCUMENT_CHARS = 40000
 export const MAX_LIBRARY_FILES = 100
 
 /** 填空题每个空的输入上限（字符数） */
-export const MAX_BLANK_ANSWER_CHARS = 20
+export const MAX_BLANK_ANSWER_CHARS = 500
 
 /** 固定选项题型（单选/多选）的选项数，选项 ID 固定为 A/B/C/D */
 export const CHOICE_OPTION_IDS = ['A', 'B', 'C', 'D'] as const

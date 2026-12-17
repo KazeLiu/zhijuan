@@ -33,7 +33,6 @@ const canUnpublish = computed(
 )
 const policyDirty = computed(() => policy.value !== props.exam.answerRevealPolicy)
 watch(() => policyDirty.value || busy.value, (value) => emit('dirty-change', value), { immediate: true })
-const jobActive = computed(() => isJobActive(props.exam.activeJob?.status))
 
 /** 暂停/继续/结束考试（契约 §5.1）：二次确认与错误文案统一在 composable 内 */
 const {
@@ -122,7 +121,7 @@ async function unpublish(): Promise<void> {
 
 async function removeExam(): Promise<void> {
   try {
-    await ElMessageBox.confirm('删除草稿场次将同时删除资料与题目，且不可恢复。', '删除场次', {
+    await ElMessageBox.confirm(`删除「${props.exam.title}」将同时删除本场题目、${props.exam.attemptCount} 份答卷、成绩、判分及纠错记录。题库保留，删除后不可恢复。`, '删除场次', {
       type: 'error',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
@@ -131,6 +130,7 @@ async function removeExam(): Promise<void> {
     return
   }
   busy.value = true
+  errorMessage.value = ''
   try {
     await apiFetch<{ ok: true }>(`/api/admin/exams/${props.exam.id}`, { method: 'DELETE', silent: true })
     ElMessage.success('场次已删除')
@@ -157,12 +157,12 @@ async function removeExam(): Promise<void> {
 
     <section class="pub__section">
       <h3 class="pub__subtitle">答案公开策略</h3>
-      <el-radio-group v-model="policy" :disabled="isPublished || busy || jobActive || externalBusy">
+      <el-radio-group v-model="policy" :disabled="isPublished || busy || externalBusy">
         <el-radio value="immediate" class="pub__radio">{{ REVEAL_POLICY_LABELS.immediate }}</el-radio>
         <el-radio value="after_exam" class="pub__radio">{{ REVEAL_POLICY_LABELS.after_exam }}</el-radio>
       </el-radio-group>
       <div class="pub__inline">
-        <el-button :loading="busy" :disabled="!policyDirty || isPublished || jobActive || externalBusy" @click="savePolicy">
+        <el-button :loading="busy" :disabled="!policyDirty || isPublished || externalBusy" @click="savePolicy">
           保存公开策略
         </el-button>
         <span class="zj-muted pub__hint">
@@ -229,7 +229,9 @@ async function removeExam(): Promise<void> {
       <el-button v-else type="warning" plain :loading="busy" :disabled="!canUnpublish || externalBusy" @click="unpublish">
         撤回发布
       </el-button>
-      <el-button v-if="!isPublished" text type="danger" :disabled="busy || jobActive || externalBusy" @click="removeExam">删除场次</el-button>
+      <el-tooltip :disabled="exam.inProgressAttemptCount === 0" :content="`仍有 ${exam.inProgressAttemptCount} 人作答，交卷或截止后可删除`">
+        <span><el-button text type="danger" :disabled="busy || lifecycleBusy || externalBusy || exam.inProgressAttemptCount > 0" @click="removeExam">删除场次</el-button></span>
+      </el-tooltip>
       <span v-if="!isPublished && !allChecksOk" class="zj-muted pub__hint">预检全部通过后才能发布。</span>
       <span v-else-if="isPublished && !canUnpublish" class="zj-muted pub__hint">
         已开始、已过开放时间或已有答卷时不能撤回（当前答卷 {{ exam.attemptCount }} 份）。

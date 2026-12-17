@@ -87,6 +87,14 @@ const resolvedDescription = computed(() => {
   padding: 8px 0;
 }
 
+.state-panel :deep(.el-result__extra) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
 .state-panel__loading-text {
   margin: 0 0 12px;
   font-size: 15px;

@@ -60,6 +60,12 @@ body {
 
 a {
   color: var(--zj-primary);
+  text-decoration: none;
+}
+
+button,
+[role='button'] {
+  text-decoration: none;
 }
 
 button,
@@ -164,6 +170,8 @@ html .el-dialog__footer {
   overflow-x: auto;
 }
 
+html .el-message-box__btns { gap: 12px; }
+
 html .el-drawer__header {
   margin-bottom: 0;
   padding: 24px;
@@ -248,6 +256,17 @@ a:focus-visible {
 
 .zj-actions > * { flex-shrink: 0; }
 
+.zj-answer-sheet {
+  padding: 12px clamp(14px, 3vw, 28px) 20px;
+  background: var(--zj-surface);
+  border: 1px solid var(--zj-border);
+  border-radius: var(--zj-radius);
+}
+
+.zj-answer-sheet [data-paper-index] { scroll-margin-top: 112px; }
+.zj-answer-sheet [data-paper-index] + [data-paper-index] { border-top: 1px solid var(--zj-border); }
+.zj-answer-sheet [data-paper-index]:focus { outline: none; }
+
 @media (max-width: 768px) {
   html:root {
     --zj-page-padding: 16px;
@@ -280,6 +299,7 @@ a:focus-visible {
   html .el-pagination {
     justify-content: flex-start;
   }
+  .zj-answer-sheet [data-paper-index] { scroll-margin-top: 150px; }
 }
 
 @media (pointer: coarse) {

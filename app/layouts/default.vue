@@ -2,7 +2,7 @@
   <div class="zj-shell">
     <header class="zj-header">
       <NuxtLink to="/" class="zj-brand">知卷</NuxtLink>
-      <p class="zj-tagline">AI 出题 · 在线答题</p>
+      <p class="zj-tagline">在线答题 · 交卷即出分</p>
       <div class="zj-nav">
         <slot name="nav" />
       </div>

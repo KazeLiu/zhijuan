@@ -369,6 +369,7 @@ function questionResults(questions: QuestionRow[], rows: AnswerRow[]): QuestionR
         : []
     return {
       id: question.id,
+      scenario: question.scenario,
       position: question.position,
       type: question.type,
       stem: question.stem,

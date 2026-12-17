@@ -118,7 +118,6 @@ const query = computed<ResultsQuery>(() => ({
       back-text="返回场次详情"
     >
       <template #actions>
-        <NuxtLink v-if="exam" :to="`/admin/exams/${examId}/blank-corrections`"><el-button>填空答案纠错</el-button></NuxtLink>
         <el-button type="primary" :loading="exporting" :disabled="!exam" @click="exportExcel">导出 Excel</el-button>
         <el-button :loading="pending" @click="refresh()">刷新</el-button>
       </template>

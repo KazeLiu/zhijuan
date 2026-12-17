@@ -1,153 +1,202 @@
 <script setup lang="ts">
-import type { BankFilters, BankItemSummary, BankListDTO, BankStatus, QuestionType, BankGenerationJobDTO } from '#shared/types'
-import { BANK_STATUS_LABELS, DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '#shared/types'
+import type { BankItemSummary, BankListDTO, BankQuestionType, BankStatus } from '#shared/types'
+import { BANK_QUESTION_TYPE_LABELS, BANK_STATUS_LABELS } from '#shared/types'
 import { DEFAULT_PAGE_SIZE, MAX_BANK_PAGE_SIZE } from '#shared/constants'
 definePageMeta({ layout: 'admin' })
 useHead({ title: '知卷 · 题库' })
 const route = useRoute()
 const page = ref(1)
 const pageSize = ref(DEFAULT_PAGE_SIZE)
-const filters = reactive({ query: '', type: '' as QuestionType | '', status: '' as BankStatus | '', errorProneOnly: false })
-const scope = ref<BankFilters>({ libraryFileIds: typeof route.query.libraryFileId === 'string' ? [route.query.libraryFileId] : [] })
-const applied = ref({ ...filters, scope: { ...scope.value } })
-const { data: catalog, error: catalogError, refresh: reloadCatalog } = await useBankCatalog()
-const { data, pending, error, refresh } = await useAsyncData<BankListDTO>('zj-admin-bank', () => apiFetch<BankListDTO>('/api/admin/question-bank', {
-  query: { page: page.value, pageSize: pageSize.value, query: applied.value.query || undefined, type: applied.value.type || undefined,
-    status: applied.value.status || undefined, errorProneOnly: applied.value.errorProneOnly, ...bankFilterQuery(applied.value.scope) }, silent: true,
-}), { server: false, watch: [page, pageSize, applied] })
+const filters = reactive({ query: typeof route.query.q === 'string' ? route.query.q.slice(0, 200).trim() : '',
+  paperSource: '', type: '' as BankQuestionType | '', status: '' as BankStatus | '', errorProneOnly: false })
+const applied = ref({ ...filters })
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+const { data, pending, error, refresh } = useAsyncData<BankListDTO>('zj-admin-bank', () => apiFetch<BankListDTO>('/api/admin/question-bank', {
+  query: { page: page.value, pageSize: pageSize.value, query: applied.value.query || undefined, paperSource: applied.value.paperSource || undefined,
+    type: applied.value.type || undefined, status: applied.value.status || undefined,
+    errorProneOnly: applied.value.errorProneOnly ? true : undefined },
+  silent: true,
+}), { server: false, immediate: false, watch: [page, pageSize, applied] })
+// 等首屏接管结束后再取列表，避免刷新时加载状态与服务端 HTML 不一致。
+onMounted(() => { void refresh() })
+
+const items = computed(() => data.value?.items ?? [])
+const total = computed(() => data.value?.total ?? 0)
 const drawer = reactive({ open: false, id: '', intent: 'view' as 'view' | 'edit' | 'create' })
-function openItem(id = '', intent: 'view' | 'edit' | 'create' = 'view') { drawer.id = id; drawer.intent = intent; drawer.open = true }
-watch(() => route.query.itemId, (id, previous) => {
-  if (typeof id === 'string' && id) openItem(id)
-  else if (previous) drawer.open = false
-}, { immediate: true })
-watch(() => route.query.libraryFileId, (id) => { if (typeof id === 'string' && id) { scope.value = { ...scope.value, libraryFileIds: [id] }; search() } })
-function search() { page.value = 1; applied.value = { ...filters, query: filters.query.trim(), scope: JSON.parse(JSON.stringify(scope.value)) as BankFilters } }
-function reset() { Object.assign(filters, { query: '', type: '', status: '', errorProneOnly: false }); scope.value = {}; search() }
-function changePageSize(size: number) { pageSize.value = size; page.value = 1 }
-async function reload() {
-  await Promise.all([refresh(), reloadCatalog()])
-  if (data.value && page.value > data.value.totalPages) page.value = data.value.totalPages
-}
-function rate(item: BankItemSummary) { return item.mistakeStats.errorRate === null ? '—' : `${(item.mistakeStats.errorRate * 100).toFixed(1)}%` }
+const importOpen = ref(false)
+const duplicatesOpen = ref(false)
+const paperSourceOpen = ref(false)
 const selected = ref<BankItemSummary[]>([])
 const deleting = ref(false)
 const operationError = ref('')
-const generationOpen = ref(false)
-const generationIssuesOnly = ref(false)
-const { data: generationJob, error: generationError, refresh: refreshGeneration } = await useAsyncData<BankGenerationJobDTO | null>('zj-bank-generation', () => apiFetch<BankGenerationJobDTO | null>('/api/admin/question-bank/generation', { silent: true }), { server: false })
-const generationActive = computed(() => generationJob.value?.status === 'queued' || generationJob.value?.status === 'running')
-const generationNeedsAttention = computed(() => generationJob.value?.status === 'succeeded' && (generationJob.value.conflicts.length > 0
-  || generationJob.value.requestedCount !== null && generationJob.value.createdCount < generationJob.value.requestedCount))
-const generationIssues = computed(() => generationJob.value?.issues ?? [])
-let poll: ReturnType<typeof setInterval> | undefined
-let polling = false
-watch(generationActive, (active) => {
-  if (poll) clearInterval(poll)
-  if (active) poll = setInterval(async () => {
-    if (polling) return
-    polling = true
-    try { await refreshGeneration() } finally { polling = false }
-  }, 2000)
-}, { immediate: true })
-watch(() => generationJob.value?.status, (status, previous) => {
-  // 只有本次会话里从排队/运行结束时才自动弹一次明细；刷新页面看到的旧错误只留结果入口。
-  const justFinished = previous === 'queued' || previous === 'running'
-  if (status === 'succeeded' && justFinished) {
-    if (generationNeedsAttention.value) ElMessage.warning(`已入库 ${generationJob.value!.createdCount} 道题目，请查看未足量或答案冲突的结果`)
-    else ElMessage.success(`已入库 ${generationJob.value!.createdCount} 道题目`)
-    void reload()
-  } else if (status === 'failed' && justFinished) {
-    // 错误汇总里已含失败请求与已入库数量，明细在弹窗里列。
-    ElMessage.error(generationJob.value!.errorMessage)
-    // 结束时带错误就自动弹出一次明细（未打开过窗口也能看到）；刷新后只留下面的结果入口，不重复弹。
-    generationIssuesOnly.value = true
-    generationOpen.value = true
-    if (generationJob.value!.createdCount > 0) void reload()
-  }
-})
-watch([data, page, pageSize], () => { selected.value = [] })
-onBeforeUnmount(() => { if (poll) clearInterval(poll) })
+
+function openItem(id = '', intent: 'view' | 'edit' | 'create' = 'view') {
+  drawer.id = id; drawer.intent = intent; drawer.open = true
+}
+watch(() => route.query.itemId, (value) => { if (typeof value === 'string' && value) openItem(value) }, { immediate: true })
+
+function search() {
+  clearTimeout(searchTimer)
+  applied.value = { ...filters, query: filters.query.trim(), paperSource: filters.paperSource.trim() }
+  page.value = 1
+}
+function scheduleSearch() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(search, 300)
+}
+onBeforeUnmount(() => clearTimeout(searchTimer))
+function filterPaper(title: string) {
+  filters.paperSource = title
+  search()
+}
+function reset() {
+  Object.assign(filters, { query: '', paperSource: '', type: '', status: '', errorProneOnly: false })
+  search()
+}
+function changePageSize(value: number) { pageSize.value = value; page.value = 1 }
+function rate(item: BankItemSummary) {
+  return item.mistakeStats.errorRate === null ? '—' : `${(item.mistakeStats.errorRate * 100).toFixed(1)}%`
+}
+async function reload() {
+  await refresh()
+  const maxPage = Math.max(1, Math.ceil(total.value / pageSize.value))
+  if (page.value > maxPage) { page.value = maxPage; await refresh() }
+}
 async function deleteSelected() {
-  if (!selected.value.length || deleting.value || pending.value) return
-  const snapshot = selected.value.map((item) => ({ itemId: item.id, expectedVersion: item.version }))
-  try { await ElMessageBox.confirm(`确定删除选中的 ${snapshot.length} 道题目？删除不可恢复，已生成的试卷与答卷不受影响。`, '批量删除题目', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }) }
-  catch { return }
+  if (!selected.value.length || deleting.value) return
+  try {
+    await ElMessageBox.confirm(`确定删除选中的 ${selected.value.length} 道题目？删除不可恢复，已生成的试卷与答卷不受影响。`, '批量删除题库题目',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch { return }
   deleting.value = true; operationError.value = ''
   try {
-    const result = await apiFetch<{ deletedCount: number }>('/api/admin/question-bank/batch-delete', { method: 'POST', body: { items: snapshot }, silent: true })
+    const result = await apiFetch<{ deletedCount: number }>('/api/admin/question-bank/batch-delete', {
+      method: 'POST', body: { items: selected.value.map((item) => ({ itemId: item.id, expectedVersion: item.version })) }, silent: true,
+    })
+    selected.value = []
     ElMessage.success(`已删除 ${result.deletedCount} 道题目`)
     await reload()
-  } catch (cause) { operationError.value = describeApiError(cause, '删除失败，本次没有删除任何题目') }
+  } catch (cause) { operationError.value = describeApiError(cause, '批量删除失败') }
   finally { deleting.value = false }
 }
+watch([data, page, pageSize], () => { selected.value = [] })
 </script>
+
 <template>
-  <section class="bank-page">
-    <PageHeader title="题库" description="入库即可用于组卷；修改题目不会影响已创建的考试。">
+  <div class="bank-page">
+    <PageHeader title="题库" description="入库后可用于组卷，编辑不影响已有试卷">
       <template #actions>
-        <el-button type="primary" @click="generationIssuesOnly = false; generationOpen = true">AI 生成</el-button>
-        <el-button @click="openItem('', 'create')">人工新增</el-button>
+        <NuxtLink v-slot="{ href, navigate }" to="/admin/question-bank-convert" custom>
+          <el-button tag="a" class="bank-page__convert" :href="href" @click="navigate">题目转 JSON</el-button>
+        </NuxtLink>
+        <el-button @click="importOpen = true">JSON 导入</el-button>
+        <el-button @click="paperSourceOpen = true">AI 归类</el-button>
+        <el-button @click="duplicatesOpen = true">重复题</el-button>
+        <el-button type="primary" @click="openItem('', 'create')">人工新增</el-button>
         <el-button :loading="pending" @click="reload">刷新</el-button>
       </template>
     </PageHeader>
-    <el-alert v-if="generationActive" type="info" :closable="false" title="题库生成任务进行中" class="bank-page__notice"><el-button text type="primary" @click="generationIssuesOnly = false; generationOpen = true">查看进度</el-button></el-alert>
-    <el-alert v-else-if="generationJob?.status === 'failed'" type="error" :closable="false" :title="generationJob.errorMessage" class="bank-page__notice"><el-button text type="primary" @click="generationIssuesOnly = true; generationOpen = true">{{ generationIssues.length ? '查看失败明细并重试' : '查看并继续' }}</el-button></el-alert>
-    <el-alert v-else-if="generationNeedsAttention" type="warning" :closable="false" :title="`题库任务已入库 ${generationJob?.createdCount} 道，存在未足量或答案冲突的结果`" class="bank-page__notice"><el-button text type="primary" @click="generationIssuesOnly = false; generationOpen = true">查看结果</el-button></el-alert>
-    <el-alert v-if="generationError" type="error" :closable="false" title="生成任务状态读取失败" class="bank-page__notice"><el-button @click="refreshGeneration()">重新加载</el-button></el-alert>
-    <el-alert v-if="operationError" type="error" :closable="false" :title="operationError" class="bank-page__notice" />
-    <el-card shadow="never" class="bank-page__filters">
-      <div class="bank-page__row">
-        <el-input v-model="filters.query" placeholder="搜索题干" clearable aria-label="题干关键词" @keyup.enter="search" />
-        <el-select v-model="filters.type" placeholder="全部题型" aria-label="题型筛选"><el-option label="全部题型" value="" /><el-option v-for="(label, type) in QUESTION_TYPE_LABELS" :key="type" :label="label" :value="type" /></el-select>
-        <el-select v-model="filters.status" placeholder="全部状态" aria-label="状态筛选"><el-option label="全部状态" value="" /><el-option label="已启用" value="active" /><el-option label="已停用" value="disabled" /></el-select>
+
+    <el-alert v-if="operationError" type="error" :closable="false" :title="operationError" show-icon class="bank-page__notice" />
+
+    <el-card class="bank-page__filters" shadow="never">
+      <div class="bank-page__controls">
+        <el-input v-model="filters.query" placeholder="搜索题干" aria-label="搜索题干" clearable class="bank-page__query" @input="scheduleSearch" @clear="search" @keyup.enter="search" />
+        <el-input v-model="filters.paperSource" placeholder="原卷名称" aria-label="按原卷名称筛选" clearable class="bank-page__query" @input="scheduleSearch" @clear="search" @keyup.enter="search" />
+        <el-select v-model="filters.type" placeholder="全部题型" aria-label="题型" clearable class="bank-page__select" @change="search">
+          <el-option v-for="(label, type) in BANK_QUESTION_TYPE_LABELS" :key="type" :label="label" :value="type" />
+        </el-select>
+        <el-select v-model="filters.status" placeholder="全部状态" aria-label="状态" clearable class="bank-page__select" @change="search">
+          <el-option v-for="(label, status) in BANK_STATUS_LABELS" :key="status" :label="label" :value="status" />
+        </el-select>
+        <el-checkbox v-model="filters.errorProneOnly" @change="search">仅看错题</el-checkbox>
+        <el-button @click="reset">重置</el-button>
       </div>
-      <AdminBankFilters v-model="scope" :knowledge-points="catalog?.knowledgePoints ?? []" :files="catalog?.files ?? []" />
-      <div class="bank-page__row bank-page__controls">
-        <el-checkbox v-model="filters.errorProneOnly">仅看错题</el-checkbox>
-        <el-button type="primary" plain @click="search">查询</el-button><el-button text @click="reset">重置</el-button>
-      </div>
-      <el-alert v-if="catalogError" title="筛选选项加载失败" type="error" :closable="false"><el-button @click="reloadCatalog()">重试</el-button></el-alert>
     </el-card>
-    <StatePanel v-if="error" state="error" title="无法加载题库" :description="describeApiError(error, '请稍后重试')" @retry="refresh()" />
+
+    <StatePanel v-if="error" state="error" title="题库加载失败" :description="describeApiError(error, '请稍后重试')" retry-text="重试" @retry="reload" />
     <StatePanel v-else-if="!data" state="loading" title="正在读取题库…" />
-    <StatePanel v-else-if="!data?.total" state="empty" title="暂无题目" description="可用 AI 根据资料生成、人工新增，或从已有场次入库。" action-text="清除筛选" @action="reset" />
+    <StatePanel v-else-if="!items.length" state="empty" title="暂无题目"
+      description="可粘贴 JSON 批量导入，或人工新增题目。" action-text="清除筛选" @action="reset" />
     <template v-else>
-      <div class="bank-page__selection"><span>已选 {{ selected.length }} 道</span><el-button type="danger" plain :disabled="pending || !selected.length" :loading="deleting" @click="deleteSelected">删除所选</el-button></div>
-      <el-table v-loading="pending" :data="data.items" row-key="id" @selection-change="selected = $event">
-        <el-table-column type="selection" width="48" :selectable="() => !pending && !deleting" />
-        <el-table-column label="题目" min-width="300"><template #default="{ row }">
-          <el-button link type="primary" class="bank-page__stem" @click="openItem(row.id, 'edit')">{{ formatQuestionStem(row.stem, row.type) }}</el-button>
-          <div class="bank-page__meta"><el-tag size="small" effect="plain">{{ QUESTION_TYPE_LABELS[row.type as QuestionType] }}</el-tag><span>{{ row.knowledgePoint }}</span><span>{{ DIFFICULTY_LABELS[row.difficulty as keyof typeof DIFFICULTY_LABELS] }}</span></div>
-          <div v-if="row.sourceGroup" class="zj-muted">{{ row.sourceGroup }}</div>
-        </template></el-table-column>
-        <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="row.status === 'active' ? 'success' : row.status === 'disabled' ? 'info' : 'warning'">{{ BANK_STATUS_LABELS[row.status as BankStatus] }}</el-tag></template></el-table-column>
-        <el-table-column label="来源资料" min-width="160"><template #default="{ row }"><span v-for="source in row.sources" :key="source.libraryFileId" class="bank-page__file">{{ source.originalName }}</span></template></el-table-column>
-        <el-table-column label="交卷" width="90"><template #default="{ row }">{{ row.mistakeStats.sampleSize }} 人次</template></el-table-column>
-        <el-table-column width="155"><template #header><el-tooltip content="累计未满分人次 ÷ 各场交卷人次，含部分得分和未作答，人工最终分优先"><span>错误率</span></el-tooltip></template><template #default="{ row }">
-          <span class="zj-tabular">{{ rate(row as BankItemSummary) }}</span>
-          <div v-if="row.mistakeStats.sampleSize === 0" class="zj-muted">暂无交卷数据</div>
-          <el-tag v-else-if="row.mistakeStats.isErrorProne" size="small" type="danger">错题</el-tag>
-        </template></el-table-column>
-        <el-table-column label="更新时间" width="165"><template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template></el-table-column>
-        <el-table-column class-name="zj-table-actions" label="操作" width="130" fixed="right"><template #default="{ row }"><el-button text type="primary" @click="openItem(row.id)">详情</el-button><el-button text @click="openItem(row.id, 'edit')">编辑</el-button></template></el-table-column>
+      <div v-if="selected.length" class="bank-page__selection">
+        <span>已选 {{ selected.length }} 道</span>
+        <el-button type="danger" plain :loading="deleting" @click="deleteSelected">删除所选</el-button>
+      </div>
+      <el-table :data="items" class="bank-page__table" @selection-change="(rows: BankItemSummary[]) => selected = rows">
+        <el-table-column type="selection" width="44" fixed="left" :selectable="() => !pending && !deleting" />
+        <el-table-column label="题目" min-width="208" fixed="left">
+          <template #default="{ row }">
+            <el-button link type="primary" class="bank-page__stem" @click="openItem(row.id)">{{ formatQuestionStem(row.stem, row.type) }}</el-button>
+            <div class="bank-page__meta zj-muted">
+              <span>{{ BANK_QUESTION_TYPE_LABELS[row.type as BankQuestionType] }}</span>
+              <span v-if="row.scenarioQuestionCount">· {{ row.scenarioQuestionCount }} 道子题</span>
+              <span v-if="row.mistakeStats.isErrorProne" class="bank-page__mistake">错题</span>
+            </div>
+            <div v-if="row.paperSources.length" class="bank-page__papers">
+              <el-button v-for="title in row.paperSources" :key="title" link type="primary" size="small" @click="filterPaper(title)">{{ title }}</el-button>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="80">
+          <template #default="{ row }"><el-tag size="small" :type="row.status === 'active' ? 'success' : 'info'">{{ BANK_STATUS_LABELS[row.status as BankStatus] }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="交卷" width="80">
+          <template #default="{ row }">{{ row.mistakeStats.sampleSize }} 人次</template>
+        </el-table-column>
+        <el-table-column label="错误率" width="72">
+          <template #default="{ row }">{{ rate(row) }}</template>
+        </el-table-column>
+        <el-table-column label="更新时间" width="152">
+          <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="104">
+          <template #default="{ row }">
+            <div class="bank-page__row-actions">
+              <el-button link type="primary" @click="openItem(row.id)">详情</el-button>
+              <el-button link type="primary" @click="openItem(row.id, 'edit')">编辑</el-button>
+            </div>
+          </template>
+        </el-table-column>
       </el-table>
-      <el-pagination class="bank-page__pager" background layout="total, sizes, prev, pager, next" :current-page="page" :page-size="pageSize" :page-sizes="[20, 50, 100, 200, MAX_BANK_PAGE_SIZE]" :total="data.total" :disabled="pending || deleting" @current-change="page = $event" @size-change="changePageSize" />
+      <div class="bank-page__pager">
+        <el-pagination :current-page="page" :page-size="pageSize" :total="total" background
+          layout="total, sizes, prev, pager, next" :page-sizes="[20, 50, 100, 200, MAX_BANK_PAGE_SIZE]"
+          @update:current-page="page = $event" @update:page-size="changePageSize" />
+      </div>
     </template>
+
     <AdminBankItemDrawer v-model="drawer.open" :item-id="drawer.id" :intent="drawer.intent" @changed="reload" />
-    <AdminBankGenerateDialog v-model="generationOpen" :job="generationJob ?? null" :issues-only="generationIssuesOnly" @created="generationJob = $event; generationIssuesOnly = false" />
-  </section>
+    <AdminBankImportDialog v-model="importOpen" @imported="reload" />
+    <AdminBankPaperSourceDialog v-model="paperSourceOpen" @changed="reload" />
+    <AdminBankDuplicatesDialog v-model="duplicatesOpen" @changed="reload" @edit="openItem($event, 'edit')" />
+  </div>
 </template>
+
 <style scoped>
-.bank-page__filters { margin-bottom: 20px; }
-.bank-page__notice { margin-bottom: 16px; }
-.bank-page__selection { display: flex; gap: 16px; align-items: center; margin-bottom: 12px; }
-.bank-page__row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.5fr); gap: 12px; margin-bottom: 12px; }
-.bank-page__controls { display: flex; align-items: center; gap: 12px; margin: 16px 0 0; }
-.bank-page__controls .el-checkbox { margin-right: auto; }
-.bank-page__meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; color: var(--zj-text-muted); }
-.bank-page__stem { white-space: normal; height: auto; text-align: left; justify-content: flex-start; line-height: 1.6; }
-.bank-page__file { display: block; line-height: 1.7; }
-.bank-page__pager { margin-top: 20px; }
-@media(max-width:650px) { .bank-page__row { grid-template-columns: 1fr; } }
+.bank-page { display: grid; gap: var(--zj-section-gap); }
+.bank-page__convert { text-decoration: none; }
+.bank-page :deep(.page-header) { margin-bottom: 0; }
+.bank-page :deep(.page-header__actions .el-button + .el-button),
+.bank-page__controls :deep(.el-button + .el-button),
+.bank-page__row-actions :deep(.el-button + .el-button) { margin-inline-start: 0; }
+.bank-page__notice { margin-bottom: -8px; }
+.bank-page__controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bank-page__query { flex: 1 1 128px; min-width: 128px; max-width: 260px; }
+.bank-page__controls :deep(.el-checkbox) { margin-inline-end: 0; }
+.bank-page__select { width: 116px; }
+.bank-page__selection { display: flex; align-items: center; gap: 12px; }
+.bank-page__table { font-variant-numeric: tabular-nums; }
+.bank-page__stem { white-space: normal; height: auto; text-align: left; justify-content: flex-start; }
+.bank-page__meta { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; margin-top: 4px; font-size: 13px; }
+.bank-page__mistake { color: var(--zj-danger); }
+.bank-page__papers { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; }
+.bank-page__papers :deep(.el-button) { max-width: 100%; height: auto; margin: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.bank-page__row-actions { display: flex; gap: 8px; }
+.bank-page__pager { display: flex; justify-content: flex-end; }
+@media (max-width: 650px) {
+  .bank-page__query { flex-basis: 100%; max-width: none; }
+  .bank-page__select { flex: 1 1 calc(50% - 6px); min-width: 0; width: 0; }
+}
 </style>

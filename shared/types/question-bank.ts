@@ -1,5 +1,13 @@
 import type { EpochMs, Paginated } from './common'
-import type { AnswerDefinition, Difficulty, QuestionOption, QuestionType } from './question'
+import { QUESTION_TYPES, QUESTION_TYPE_LABELS, type AnswerDefinition, type Difficulty, type QuestionOption, type QuestionType } from './question'
+
+export const BANK_QUESTION_TYPES = [...QUESTION_TYPES, 'scenario'] as const
+export type BankQuestionType = typeof BANK_QUESTION_TYPES[number]
+export const BANK_QUESTION_TYPE_LABELS = { ...QUESTION_TYPE_LABELS, scenario: '情景题' }
+export interface ScenarioContent {
+  material: string
+  questions: QuestionContentInput[]
+}
 
 export type BankStatus = 'active' | 'disabled'
 export const BANK_STATUS_LABELS: Record<BankStatus, string> = {
@@ -21,7 +29,9 @@ export interface QuestionContentInput {
   explanation: string
 }
 
-export interface BankQuestionInput extends QuestionContentInput {
+export interface BankQuestionInput extends Omit<QuestionContentInput, 'type'> {
+  type: BankQuestionType
+  scenario?: ScenarioContent | null
   /** 同一原始来源的所有题目使用同名分组；省略时为独立题。 */
   sourceGroup?: string
   knowledgePoint: string
@@ -46,8 +56,10 @@ export interface BankMistakeStats {
 export interface BankItemSummary {
   id: string
   version: number
+  paperSources: string[]
   status: BankStatus
-  type: QuestionType
+  type: BankQuestionType
+  scenarioQuestionCount: number
   stem: string
   sourceGroup: string
   sourceGroupKey: string
@@ -76,19 +88,46 @@ export interface BankListQuery extends BankFilters {
   page: number
   pageSize: number
   query?: string
-  type?: QuestionType
+  paperSource?: string
+  type?: BankQuestionType
   status?: BankStatus
   /** 仅显示有错误记录的题目。 */
   errorProneOnly?: boolean
 }
 export type BankListDTO = Paginated<BankItemSummary>
 
+export interface PaperSourceMatch {
+  label: string
+  search: string
+  stemKey: string
+  matchKey: string
+  candidates: Array<{ id: string; version: number; type: BankQuestionType; stem: string }>
+  exact: boolean
+}
+
+export const PAPER_SOURCE_BATCH_LIMIT = 12_000
+
+export interface BankDuplicateGroup {
+  revision: string
+  kind: 'exact' | 'suspected' | 'answer_conflict'
+  items: Array<{
+    id: string
+    status: BankStatus
+    createdAt: EpochMs
+    examCount: number
+    recommendedDelete: boolean
+    question: QuestionContentInput | ScenarioContent
+  }>
+}
+
 export interface BankAvailabilityDTO {
   examVersion: number
-  required: Record<QuestionType, number>
-  available: Record<QuestionType, number>
-  missing: Record<QuestionType, number>
+  required: Record<BankQuestionType, number>
+  available: Record<BankQuestionType, number>
+  missing: Record<BankQuestionType, number>
   groupCount: number
+  /** 滚动试卷还需满足整题凑空、情景子题数等组合约束。 */
+  issues?: string[]
 }
 
 export interface BankFileGenerationRequest {
@@ -122,6 +161,12 @@ export interface BankSupplementRequest {
 }
 
 export type BankGenerationRequest = BankFileGenerationRequest | BankSupplementRequest
+
+export interface DocumentBankGenerationRequest {
+  libraryFileId: string
+  /** 省略时按全文生成；指定时只补充相应题量。 */
+  quantity?: BankSupplementQuantity
+}
 
 export interface BankGenerationSourceSummary {
   id: string
@@ -193,4 +238,15 @@ export type BankApplyRequest =
 export interface QuestionsToBankRequest {
   expectedExamVersion: number
   items: Array<{ questionId: string; knowledgePoint: string; difficulty: Difficulty }>
+}
+
+export interface BankImportResult {
+  total: number
+  readyCount: number
+  importedCount: number
+  duplicateCount: number
+  errorCount: number
+  committed: boolean
+  items: Array<{ index: number; type: string; question: string; status: 'ready' | 'duplicate' | 'error'; message: string }>
+  issues: Array<{ index: number; subIndex?: number; field: string; code: string; message: string }>
 }

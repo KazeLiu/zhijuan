@@ -46,17 +46,16 @@ import {
   type ExamRow,
   type ExamWrite,
 } from '../db/queries/exams'
-import { findActiveJob, findLatestJob, toJobDTO } from '../db/queries/jobs'
-import { listDocuments, toDocumentDTO } from '../db/queries/documents'
+import { listDocuments, storagePathInUse, toDocumentDTO } from '../db/queries/documents'
 import { listQuestions, toQuestionAdminDTOs } from '../db/queries/questions'
-import { findAttemptByName, type AttemptRecord } from '../db/queries/attempts'
+import { countAttempts, findAttemptByName, type AttemptRecord } from '../db/queries/attempts'
 import { ApiFailure, throwApi } from '../utils/respond'
 import { withTransaction } from '../utils/db'
 import { FieldErrors, isPlainObject, readExpectedVersion, readOptionalExpectedVersion } from '../utils/validate'
 import { parseIsoInstant, parseTimeZone, startOfDayInZone, startOfNextDayInZone } from '../utils/time'
 import { getStorageRoot } from '../utils/paths'
 import { countByType, findStoredQuestionIssue, questionCountValid } from './questions'
-import { validateSourceRefs } from './documents'
+import { findRollingPaperIssue, rollingQuestionScoreUnits } from './rolling-paper'
 
 /* ------------------------------ DTO 映射 ------------------------------ */
 
@@ -94,45 +93,32 @@ export function toExamListRowDTO(row: ExamListRow): ExamListRowDTO {
 
 /* ------------------------------ 发布预检（§8.5 25） ------------------------------ */
 
-function refsValid(db: DatabaseSync, examId: string, questionIndex: number, refs: unknown): boolean {
-  try {
-    validateSourceRefs(db, examId, refs as never, questionIndex)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** 七项预检：前端按 code 渲染预检面板，不通过时不落库（时间重叠校验已按契约 §10.1 取消） */
+/** 发布前核对时间、题量、结构、标准答案与总分；不依赖资料或模型。 */
 export function buildPublishChecklist(db: DatabaseSync, exam: ExamRow, now: number): PublishChecklistItem[] {
   const questions = listQuestions(db, exam.id)
   const counts = countByType(questions)
   const blueprint = exam.blueprint
+  const rollingIssue = blueprint.scoring === 'rolling_fixed' ? findRollingPaperIssue(questions) : null
+  const rollingScoresOk = blueprint.scoring !== 'rolling_fixed' || questions.every((question) => question.maxScoreUnits === rollingQuestionScoreUnits(question))
   const totalUnits = questions.reduce((sum, question) => sum + question.maxScoreUnits, 0)
-  const activeJob = findActiveJob(db, exam.id)
 
   const structureProblems: string[] = []
   const answerProblems: string[] = []
   questions.forEach((question, index) => {
     const issue = findStoredQuestionIssue(question)
-    const refsOk = issue === null && refsValid(db, exam.id, index, question.sourceRefs)
-    if (!refsOk) structureProblems.push(`第 ${index + 1} 题：${issue ?? '资料引用无效'}`)
+    if (issue) structureProblems.push(`第 ${index + 1} 题：${issue}`)
     const hasAnswer =
       question.type === 'fill_blank'
         ? question.answerDefinition.blanks.length > 0
         : question.answerDefinition.correctOptionIds.length > 0
-    const hasRefs = question.sourceRefs.length > 0
-    const hasExplanation = question.explanation.trim() !== ''
-    if (!hasAnswer || !hasRefs || !hasExplanation) {
-      answerProblems.push(`第 ${index + 1} 题缺少${!hasAnswer ? '标准答案' : !hasExplanation ? '解析' : '资料引用'}`)
-    }
+    if (!hasAnswer) answerProblems.push(`第 ${index + 1} 题缺少标准答案`)
   })
 
   const typeCountsOk =
     counts.single_choice === blueprint.singleChoice &&
     counts.multiple_choice === blueprint.multipleChoice &&
     counts.true_false === blueprint.trueFalse &&
-    counts.fill_blank === blueprint.fillBlank
+    counts.fill_blank === blueprint.fillBlank && counts.scenario === (blueprint.scenario ?? 0)
 
   return [
     {
@@ -151,35 +137,31 @@ export function buildPublishChecklist(db: DatabaseSync, exam: ExamRow, now: numb
     },
     {
       code: 'type_counts',
-      ok: typeCountsOk,
-      message: typeCountsOk
+      ok: typeCountsOk && !rollingIssue,
+      message: rollingIssue ?? (typeCountsOk
         ? '各题型数量与出题设定一致'
-        : `与出题设定不一致（单选 ${counts.single_choice}/${blueprint.singleChoice}，多选 ${counts.multiple_choice}/${blueprint.multipleChoice}，判断 ${counts.true_false}/${blueprint.trueFalse}，填空 ${counts.fill_blank}/${blueprint.fillBlank}）`,
+        : `与出题设定不一致（单选 ${counts.single_choice}/${blueprint.singleChoice}，多选 ${counts.multiple_choice}/${blueprint.multipleChoice}，判断 ${counts.true_false}/${blueprint.trueFalse}，填空 ${counts.fill_blank}/${blueprint.fillBlank}，情景组 ${counts.scenario}/${blueprint.scenario ?? 0}）`),
       hint: typeCountsOk ? undefined : '调整题目或修改出题设定',
     },
     {
       code: 'question_structure',
       ok: structureProblems.length === 0,
       message: structureProblems.length === 0 ? '题目结构合法' : structureProblems.slice(0, 3).join('；'),
-      hint: structureProblems.length > 0 ? '检查选项、标准答案与引用摘录' : undefined,
+      hint: structureProblems.length > 0 ? '检查题干、选项与标准答案' : undefined,
     },
     {
       code: 'answer_and_refs',
       ok: answerProblems.length === 0,
-      message: answerProblems.length === 0 ? '标准答案、解析与引用齐备' : answerProblems.slice(0, 3).join('；'),
+      message: answerProblems.length === 0 ? '标准答案齐备' : answerProblems.slice(0, 3).join('；'),
     },
     {
       code: 'score_total',
-      ok: totalUnits === SCORE_TOTAL_UNITS,
+      ok: totalUnits === SCORE_TOTAL_UNITS && rollingScoresOk,
       message:
-        totalUnits === SCORE_TOTAL_UNITS
-          ? '分值合计 10000 单位'
+        !rollingScoresOk ? '固定滚动试卷分值不符：填空每空 1 分、判断 1 分、单选 2 分、多选及情景子题 3 分'
+        : totalUnits === SCORE_TOTAL_UNITS
+          ? '分值合计 100 分'
           : `分值合计 ${totalUnits} 单位，应为 ${SCORE_TOTAL_UNITS}`,
-    },
-    {
-      code: 'no_active_job',
-      ok: !activeJob,
-      message: activeJob ? '出题任务进行中，请等待完成' : '无进行中的出题任务',
     },
   ]
 }
@@ -188,8 +170,7 @@ export function buildPublishChecklist(db: DatabaseSync, exam: ExamRow, now: numb
 export function getExamAdminDTO(db: DatabaseSync, examId: string, now: number): ExamAdminDTO {
   const exam = findExam(db, examId)
   if (!exam) throw new ApiFailure('NOT_FOUND', '考试场次不存在')
-  const activeJob = findActiveJob(db, examId)
-  const latestJob = activeJob ?? findLatestJob(db, examId)
+  const attempts = countAttempts(db, examId)
   return {
     id: exam.id,
     title: exam.title,
@@ -206,11 +187,12 @@ export function getExamAdminDTO(db: DatabaseSync, examId: string, now: number): 
     blueprint: exam.blueprint,
     version: exam.version,
     questionCount: countQuestionsOfExam(db, examId),
-    attemptCount: countAttemptsOfExam(db, examId),
+    attemptCount: attempts.total,
+    inProgressAttemptCount: now < exam.endsAt ? attempts.inProgress : 0,
     documents: listDocuments(db, examId).map(toDocumentDTO),
     questions: toQuestionAdminDTOs(db, listQuestions(db, examId)),
-    activeJob: activeJob ? toJobDTO(activeJob) : null,
-    latestJob: latestJob ? toJobDTO(latestJob) : null,
+    activeJob: null,
+    latestJob: null,
     publishChecklist: buildPublishChecklist(db, exam, now),
     createdAt: exam.createdAt,
     updatedAt: exam.updatedAt,
@@ -233,6 +215,7 @@ function readBlueprint(body: Record<string, unknown>, errors: FieldErrors): Blue
   const multipleChoice = readCount('multipleChoice', '多选题数量')
   const trueFalse = readCount('trueFalse', '判断题数量')
   const fillBlank = readCount('fillBlank', '填空题数量')
+  const scenario = readCount('scenario', '情景题组数')
   const difficultyRaw = raw.difficulty
   let difficulty: BlueprintDTO['difficulty'] = 'normal'
   if (difficultyRaw !== undefined && difficultyRaw !== null) {
@@ -243,7 +226,7 @@ function readBlueprint(body: Record<string, unknown>, errors: FieldErrors): Blue
     }
   }
   const extraPrompt = errors.text(raw, 'extraPrompt', '出题补充说明', { max: MAX_EXTRA_PROMPT_CHARS }) ?? ''
-  const blueprint: BlueprintDTO = { singleChoice, multipleChoice, trueFalse, fillBlank, difficulty, extraPrompt }
+  const blueprint: BlueprintDTO = { singleChoice, multipleChoice, trueFalse, fillBlank, scenario, difficulty, extraPrompt }
   if (blueprintTotal(blueprint) > MAX_QUESTIONS) {
     errors.add('blueprint', `题目合计不能超过 ${MAX_QUESTIONS} 道`)
   }
@@ -278,15 +261,6 @@ export function createExam(db: DatabaseSync, body: Record<string, unknown>, now:
   return created
 }
 
-function assertDraftEditable(db: DatabaseSync, exam: ExamRow): void {
-  if (exam.status !== 'draft') {
-    throwApi('EXAM_LOCKED', '已发布的场次不能修改', { reason: 'published' })
-  }
-  if (findActiveJob(db, exam.id)) {
-    throwApi('EXAM_HAS_ACTIVE_JOB', '出题任务进行中，暂不能修改场次')
-  }
-}
-
 /**
  * 内容编辑守卫（契约 §3.3）：草稿可改，暂停中也可改基本信息；
  * 未暂停的已发布场次与已结束场次一律 EXAM_LOCKED。
@@ -298,9 +272,6 @@ function assertContentEditable(db: DatabaseSync, exam: ExamRow): void {
       throwApi('EXAM_LOCKED', '场次已结束，不能修改', { reason: 'ended' })
     }
     throwApi('EXAM_LOCKED', '已发布的场次不能修改，请先暂停', { reason: 'published' })
-  }
-  if (findActiveJob(db, exam.id)) {
-    throwApi('EXAM_HAS_ACTIVE_JOB', '出题任务进行中，暂不能修改场次')
   }
 }
 
@@ -325,6 +296,12 @@ export function updateExam(db: DatabaseSync, examId: string, body: Record<string
       ['immediate', 'after_exam'],
     )
     const blueprint = readBlueprint(body, errors)
+    if (blueprint && exam.blueprint.scoring === 'rolling_fixed') {
+      for (const key of ['singleChoice', 'multipleChoice', 'trueFalse', 'fillBlank', 'scenario'] as const) {
+        if (blueprint[key] !== exam.blueprint[key]) errors.add('blueprint', '固定滚动试卷的题型数量不可修改，请使用随机组卷重抽')
+      }
+      blueprint.scoring = 'rolling_fixed'
+    }
     const timeZone =
       body.timeZone === undefined || body.timeZone === null || body.timeZone === ''
         ? exam.timeZone
@@ -358,23 +335,21 @@ export function updateExam(db: DatabaseSync, examId: string, body: Record<string
   })
 }
 
-/** 删除草稿（§8.5 19）：连库带文件一起清理 */
-export async function deleteExam(db: DatabaseSync, examId: string): Promise<void> {
+/** 无人继续作答时可删除场次及全部答卷；资料库和其他场次的原件保留。 */
+export async function deleteExam(db: DatabaseSync, examId: string, now = Date.now()): Promise<void> {
   const privateFiles = withTransaction(db, () => {
     const exam = findExam(db, examId)
     if (!exam) throw new ApiFailure('NOT_FOUND', '考试场次不存在')
-    assertDraftEditable(db, exam)
-    const attemptCount = countAttemptsOfExam(db, examId)
-    if (attemptCount > 0) {
-      throwApi('EXAM_HAS_ATTEMPTS', '该场次已有答卷，不能删除', { reason: 'has_attempts', attemptCount })
+    const inProgress = now < exam.endsAt ? countAttempts(db, examId).inProgress : 0
+    if (inProgress > 0) {
+      throwApi('EXAM_IN_PROGRESS', `当前仍有 ${inProgress} 人作答，请等待交卷或考试截止后再删除`, { inProgressAttemptCount: inProgress })
     }
-    // 迁移回填的资料也可能仍在旧场次目录内，资料库拥有的原件不能删除。
-    const files = listDocuments(db, examId).filter((document) => document.libraryFileId === null)
+    const files = listDocuments(db, examId)
     deleteExamRow(db, examId)
-    return files
+    return [...new Set(files.map((document) => document.storagePath))].filter((path) => !storagePathInUse(db, path))
   })
-  for (const document of privateFiles) {
-    await rm(join(getStorageRoot(), document.storagePath), { force: true }).catch(() => undefined)
+  for (const path of privateFiles) {
+    await rm(join(getStorageRoot(), path), { force: true }).catch(() => undefined)
   }
 }
 

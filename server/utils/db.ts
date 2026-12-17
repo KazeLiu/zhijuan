@@ -12,11 +12,17 @@ export function useDb(): DatabaseSync {
   if (!instance) {
     ensureDataDirs()
     const db = new DatabaseSync(getDbFilePath())
-    db.exec('PRAGMA journal_mode = WAL')
-    db.exec('PRAGMA foreign_keys = ON')
-    db.exec('PRAGMA busy_timeout = 5000')
-    db.exec('PRAGMA synchronous = NORMAL')
-    runMigrations(db)
+    try {
+      // 切换 WAL 也可能争用数据库锁，需要先启用等待。
+      db.exec('PRAGMA busy_timeout = 5000')
+      db.exec('PRAGMA journal_mode = WAL')
+      db.exec('PRAGMA foreign_keys = ON')
+      db.exec('PRAGMA synchronous = NORMAL')
+      runMigrations(db)
+    } catch (error) {
+      db.close()
+      throw error
+    }
     instance = db
   }
   return instance

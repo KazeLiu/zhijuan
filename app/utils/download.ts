@@ -1,5 +1,5 @@
 /**
- * 浏览器端文件下载（管理端 Excel 导出用，契约 §10.5）。
+ * 浏览器端文件下载（管理端 Excel 和 Word 导出）。
  * 用 fetch 取流而不是 window.location，便于把 4xx/5xx 的错误信息展示出来。
  */
 import type { ApiErrorBody } from '#shared/types'
@@ -22,11 +22,11 @@ function parseFileName(disposition: string): string | null {
  * @param path 接口路径（同源，带 Cookie）
  * @param fallbackName 服务端未提供文件名时的兜底名称
  */
-export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+export async function downloadFile(path: string, fallbackName: string, accept = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'): Promise<void> {
   const response = await fetch(path, {
     method: 'GET',
     credentials: 'same-origin',
-    headers: { accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    headers: { accept },
   })
 
   if (!response.ok) {

@@ -14,5 +14,9 @@ import { migration as m010 } from './010-bank-source-generation'
 import { migration as m011 } from './011-bank-targeted-generation'
 import { migration as m012 } from './012-blank-corrections'
 import { migration as m013 } from './013-marked-source-rules'
+import { migration as m014 } from './014-json-bank'
+import { migration as m015 } from './015-bank-paper-sources'
+import { migration as m016 } from './016-paper-layouts'
+import { migration as m017 } from './017-rolling-paper-sources'
 
-export const migrations: Migration[] = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013]
+export const migrations: Migration[] = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016, m017]

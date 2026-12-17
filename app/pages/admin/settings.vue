@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 模型设置（契约 §9.2 / §8.4 #12、#13、#14）：
- * Base URL / API Key / 模型 / 思考强度；API Key 只回显「已配置」，清空即清除；可刷新模型列表。
+ * Base URL / API Key / 模型 / 思考强度；API Key 留空保持，只有勾选才清除。
  */
 import type { ModelRefreshResult, ModelTestResult, SettingsDTO, SettingsUpdateRequest, ThinkingLevel } from '#shared/types'
 import { THINKING_LEVEL_LABELS, THINKING_LEVELS } from '#shared/types'
@@ -18,7 +18,7 @@ const { data, error, pending, refresh } = await useAsyncData<SettingsDTO>(
 const forbidden = computed(() => error.value instanceof ApiClientError && error.value.code === 'FORBIDDEN')
 
 /** 服务端未返回 thinkingLevel 时的兜底值（正常情况下以服务端为准） */
-const DEFAULT_THINKING_LEVEL: ThinkingLevel = 'medium'
+const DEFAULT_THINKING_LEVEL: ThinkingLevel = 'off'
 
 const form = reactive<{
   baseUrl: string
@@ -82,6 +82,7 @@ watch(() => [form.baseUrl, form.modelId, form.apiKey, form.clearApiKey, form.thi
   connectionTest.result = null
   connectionTest.error = ''
 })
+watch(() => form.baseUrl, () => { models.value = [] })
 
 function settingsPayload(): SettingsUpdateRequest {
   const payload: SettingsUpdateRequest = {
@@ -138,11 +139,14 @@ async function save(): Promise<void> {
 }
 
 async function refreshModels(): Promise<void> {
+  if (!form.baseUrl.trim() || refreshingModels.value) return
   refreshingModels.value = true
   saveError.value = ''
+  fieldErrors.value = {}
   try {
     const result = await apiFetch<ModelRefreshResult>('/api/admin/models/refresh', {
       method: 'POST',
+      body: settingsPayload(),
       silent: true,
     })
     models.value = result.models
@@ -152,6 +156,7 @@ async function refreshModels(): Promise<void> {
       saveError.value = '上游没有返回任何模型，请确认 Base URL 指向兼容 /models 的端点'
     }
   } catch (error) {
+    fieldErrors.value = readFieldErrors(error)
     saveError.value = describeApiError(error, '刷新模型列表失败')
   } finally {
     refreshingModels.value = false
@@ -161,7 +166,7 @@ async function refreshModels(): Promise<void> {
 
 <template>
   <section class="settings">
-    <PageHeader title="模型设置">
+    <PageHeader title="模型设置" description="为题目转 JSON 配置内网模型。">
       <template #actions>
         <el-button :loading="pending" :disabled="saving || connectionTest.running" @click="refresh()">重新读取</el-button>
       </template>
@@ -183,7 +188,7 @@ async function refreshModels(): Promise<void> {
       <el-form label-position="top" class="settings__form" :disabled="saving || refreshingModels || connectionTest.running" @submit.prevent="save">
         <el-form-item label="Base URL（OpenAI 兼容端点根地址）" :error="fieldErrors.baseUrl">
           <el-input v-model="form.baseUrl" placeholder="https://api.example.com/v1" />
-          <p class="zj-muted settings__hint">出题请求会发往 <code>{baseUrl}/chat/completions</code>，只接受 http/https。</p>
+          <p class="zj-muted settings__hint">转换请求会发往 <code>{baseUrl}/chat/completions</code>。</p>
         </el-form-item>
 
         <el-form-item label="API Key（可选）" :error="fieldErrors.apiKey">
@@ -216,10 +221,10 @@ async function refreshModels(): Promise<void> {
               <el-option v-for="model in models" :key="model" :label="model" :value="model" />
             </el-select>
             <el-input v-else v-model="form.modelId" placeholder="例如 gpt-4o-mini / qwen-plus" class="settings__model-select" />
-            <el-button :loading="refreshingModels" @click="refreshModels">刷新模型列表</el-button>
+            <el-button :loading="refreshingModels" :disabled="!form.baseUrl.trim()" @click="refreshModels">刷新模型列表</el-button>
           </div>
           <p class="zj-muted settings__hint">
-            刷新只读取上游模型清单，不会自动更换当前已选模型。当前模型：
+            刷新使用当前表单配置，不保存。已启用模型：
             {{ data?.modelId || '未选择' }}
           </p>
         </el-form-item>
@@ -233,7 +238,7 @@ async function refreshModels(): Promise<void> {
               :value="level"
             />
           </el-select>
-          <p class="zj-muted settings__hint">强度越高，模型的推理过程越充分，但出题耗时也越长。</p>
+          <p class="zj-muted settings__hint">仅转录题目时建议关闭思考，缩短两次转换的等待时间。</p>
         </el-form-item>
 
         <el-alert v-if="saveError" type="error" :closable="false" show-icon :title="saveError" class="settings__alert" />
@@ -249,9 +254,6 @@ async function refreshModels(): Promise<void> {
         <el-alert v-if="connectionTest.error" type="error" :closable="false" show-icon :title="connectionTest.error" class="settings__test-result" />
         <el-alert v-if="connectionTest.result" type="success" :closable="false" show-icon :title="`连接成功，模型 ${connectionTest.result.modelId} 已响应，耗时 ${(connectionTest.result.durationMs / 1000).toFixed(2)} 秒`" class="settings__test-result" />
 
-        <p class="zj-muted settings__note">
-          思考强度只影响出题请求的推理开销，「关闭」最快；部分模型/端点不支持该参数，服务端会自动回退。
-        </p>
       </el-form>
     </el-card>
   </section>
@@ -297,12 +299,6 @@ async function refreshModels(): Promise<void> {
 .settings__thinking-select {
   width: 100%;
   max-width: 320px;
-}
-
-.settings__note {
-  margin: 12px 0 0;
-  font-size: 14px;
-  line-height: 1.6;
 }
 
 .settings__actions {

@@ -8,7 +8,6 @@ import {
   type ExamRow,
 } from '../db/queries/exams'
 import { countAttempts } from '../db/queries/attempts'
-import { countFailedJobs } from '../db/queries/jobs'
 import { processTimeZone } from '../utils/time'
 
 function toOverviewExam(db: DatabaseSync, exam: ExamRow): OverviewExamDTO {
@@ -37,6 +36,6 @@ export function loadAdminOverview(db: DatabaseSync, now: number): AdminOverviewD
     nextExam: next ? toOverviewExam(db, next) : null,
     draftCount: countExamsByStatus(db, 'draft'),
     publishedCount: countExamsByStatus(db, 'published'),
-    failedJobCount: countFailedJobs(db),
+    failedJobCount: 0,
   }
 }

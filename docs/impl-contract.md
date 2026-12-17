@@ -1,5 +1,7 @@
 # 知卷 · 实现契约（v1.0 · 冻结基线）
 
+> `codex/json-question-bank` 分支按用户于 2026-12-01 确认的新流程移除 AI 与资料库模块。当前 JSON 导入、情景组、宽容校验、随机组卷及迁移 014 以 [JSON 题库导入](json-question-bank.md) 为准；下文对应旧流程的部分保留作历史依据。
+
 > 读者：并行开发的两名实现者（**后端专家**、**前端专家**）。
 > 业务规则唯一依据：`docs/design.md` v0.3。工程约定唯一依据：本文件。
 > 两者冲突时：业务规则以 design.md 为准；工程细节（目录、字段名、路由、DTO、错误码、文件归属）以本文件为准，并按 §1 登记变更。
@@ -313,7 +315,8 @@ normalizeName(raw):
 | `EXAM_NOT_OPEN` | 409 | 开始作答时无开放场次或尚未开始；`details: { nextExam }` |
 | `EXAM_CLOSED` | 409 | 已过截止时间的作答写入；`details: { submitReason: 'deadline', attemptId }` |
 | `EXAM_LOCKED` | 409 | 已发布场次的禁止操作；`details: { reason }` |
-| `EXAM_HAS_ATTEMPTS` | 409 | 已有答卷时删除/撤回 |
+| `EXAM_HAS_ATTEMPTS` | 409 | 已有答卷时撤回或组卷 |
+| `EXAM_IN_PROGRESS` | 409 | 删除场次时仍有人可继续作答；`details.inProgressAttemptCount` |
 | `EXAM_NOT_PUBLISHED` | 409 | 对草稿执行发布专属操作 |
 | `EXAM_HAS_ACTIVE_JOB` | 409 | 出题任务进行中时改题/改资料/再建任务 |
 | `ALREADY_SUBMITTED` | 409 | 已交卷答卷收到答案写入 |
@@ -591,7 +594,7 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 - 时间缺省：`timeZone` 默认 `Asia/Shanghai`，支持显式传入其它合法 IANA 时区；`startsAt` = 该时区**今天 00:00**，`endsAt` = 次日 00:00。只影响新场次，不重写已有场次。
 - 返回 `201 ExamAdminDTO`（`questions=[]`、`documents=[]`、`activeJob=null`、`publishChecklist` 已计算）。
 
-**17. `GET /api/admin/exams/:id`** → `ExamAdminDTO`（含 `questions`、`documents`、`activeJob`、`publishChecklist`、`serverNow`）。
+**17. `GET /api/admin/exams/:id`** → `ExamAdminDTO`（含 `questions`、`documents`、`activeJob`、`publishChecklist`、`serverNow`、`inProgressAttemptCount`）。`inProgressAttemptCount` 为原截止前的未交卷人数；原截止后为 0，供删除保护使用。
 
 **18. `PATCH /api/admin/exams/:id`**（`ExamUpdateRequest`）
 
@@ -604,8 +607,9 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 
 **19. `DELETE /api/admin/exams/:id`**
 
-- 前置：`status='draft'` 且 `attemptCount === 0`，否则 `409 EXAM_LOCKED` / `409 EXAM_HAS_ATTEMPTS`。
-- 级联删除题目/资料/任务（迁移已配置 `ON DELETE CASCADE`；`attempts` 为 `RESTRICT`），并删除 `uploads/<examId>/` 目录。
+- 草稿和已发布场次均可删除。原截止时间前仍有 `in_progress` 答卷时返回 `409 EXAM_IN_PROGRESS`；暂停、提前结束不解除此保护。有本场活动出题任务时返回 `409 EXAM_HAS_ACTIVE_JOB`。
+- 事务内先删除答卷（`attempts` 的场次外键为 `RESTRICT`），再删除场次；级联清理答案、成绩、人工复核记录、答案纠错、试题、资料副本与出题任务。已到原截止时间的过期答卷可一并清理。
+- 资料库和题库条目保留，清空其来源场次 ID；原件在所有场次及资料库均不再引用时才删除，不按目录递归清理。滚动生成记录保留，场次 ID 置空，避免当天自动重建。
 - 返回 `{ ok: true }`。
 
 **20. `POST /api/admin/exams/:id/documents`**（`multipart/form-data`，字段名 `file`）
@@ -784,11 +788,11 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 
 ### 10.5 管理端
 
-- 场次编辑页分区顺序与 design §9.1 一致：基本信息 → 资料（上传/预览/删除）→ 题数与难度 → 出题（生成/进度/重试）→ 题目编辑 → 公开策略 → 发布/撤回。
-- 出题进度：1 秒轮询 `GET /api/admin/jobs/:id`，显示 `progressDone/progressTotal`；失败显示 `errorMessage` 与「重试」；已有活动任务时禁用「生成」与其他编辑操作。
+- 场次编辑页分区顺序与 design §9.1 一致：基本信息 → 引用资料 → 试卷题量与题库组卷 → 题目编辑 → 公开策略 → 发布/撤回。不再设置难度或发起新的场次 AI 任务。
+- 旧版出题任务仍每秒轮询 `GET /api/admin/jobs/:id`，显示进度与失败原因并可重试；活动任务期间锁定其他编辑与组卷操作。
 - 发布前必须调用 `GET /api/admin/exams/:id` 并用 `publishChecklist` 渲染预检清单；预检失败展示逐项原因。
 - 题目编辑：按题型渲染；配分只读（显示服务端算好的分值）；新增/删除/上下移动题目；保存时为整体 `PUT`，提交前本地校验基本完整性。
-- 保存其他卡片后保留未保存的题目草稿；若服务器题目也改变则阻止覆盖并提示处理冲突。选择题固定四个选项，不提供改变选项数量的控件。已有题目的草稿仍可确认后重新生成，失败保留服务器旧题目。
+- 保存其他卡片后保留未保存的题目草稿；若服务器题目也改变则阻止覆盖并提示处理冲突。选择题固定四个选项，不提供改变选项数量的控件。
 - 汇总页：顶部指标卡（参与/进行中/已交卷/平均/最高/最低/及格率，无数据显示「—」，平均等注明「基于 X 份已交卷答卷」）；考生表格每页 20；逐题表现表；筛选（姓名/及格/人工复核）与「导出 Excel」按钮（导出跟随当前筛选，用 `window.location`/`fetch` 下载流）。
 - 改分弹窗：显示自动分、当前最终分；输入新分（0~满分，两位小数）与必填原因；成功后就地刷新总分与录像记录。
 
@@ -960,6 +964,8 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 
 | 日期 | 提出方 | 变更点 | 影响面 |
 | --- | --- | --- | --- |
+| 2026-12-01 | 用户 | 新滚动场次固定 100 分：填空整题随机凑齐 30 空，每空 1 分；判断 20×1、单选 10×2、多选 5×3、情景 1 组 5 道子题×3。blueprint.scoring 保存 rolling_fixed，fillBlank 为抽取后的实际题数；availability.issues 解释组合缺口 | 滚动预览/生成、按题型配分、发布校验和暂停编辑；旧场次与普通手动组卷不变，无新增数据库迁移 |
+| 2026-12-01 | 用户 | 题库改为 JSON 或人工录题，移除 AI/资料库入口、接口、执行器和解析依赖；支持连续多个 JSON、格式化、重复跳过及逐项错误清单；情景整组抽取、子题独立计分；取消考点互斥；选项支持 2–26 项，填空每空单一答案、输入上限 500 字，解析不再必填；新增迁移 014，保留旧考试与成绩 | 题库、五类组卷、情景显示、错题统计、每日滚动、共享 DTO、部署说明；详见 json-question-bank.md |
 | 2026-10-26 | 用户授权实现 | 按 `docs/question-bank-feature.md` 增补题库维护、审核、从场次入库、随机组卷与手动追加、易错统计及资料删除保护；新增 004 迁移和题库管理员接口。管理题目 DTO 增加 bankOrigin（含 deleted），资料库 DTO 增加 questionBankCount，资料库预览追加当前分页定位段 segments | 仅管理员题库与组卷路径；旧接口不新增题库前置条件，考生和评分继续只用场次副本。代码已实现，实际升级与交互由用户试用确认 |
 | 2026-10-26 | 用户 | 登录后刷新考试安排，取消登录和首页刷新自动开考，改为点击开始后建卷计时；判断题用绿色勾/红色叉，填空题题面用下划线；新场次默认名称为当天日期加「测试」，默认时区 Asia/Shanghai | 姓名入口、题目显示、新建场次前后端默认值；不迁移已有考试或答案 |
 | 2026-10-26 | 用户授权修复 | 修复审查的 14 项：保存队列暂停/失败收尾与后台同步隔离、100 题候选数量、生成编辑锁与重新生成、题型编辑/固定四选项、输出累计游标和轮次、模型错误码重试、服务端公开计时、人工分统计、题目草稿保留及上传事务内校验；删除场次时保留资料库拥有的旧路径原件。JobOutputDTO 追加 runId/startOffset，可选查询 runId | 答题、场次编辑、出题任务、资料与统计；不新增依赖或修改数据库结构 |
@@ -972,3 +978,4 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 | 2026-11-26 | 用户 | 题库增加每页 20、50、100、200、500 条选择，默认仍为 20；新增 `MAX_BANK_PAGE_SIZE=500`，列表及单次批量删除上限同步为 500，保留逐题版本校验和整批事务 | 题库管理页、题库列表与批量删除接口；单场题数和其他列表分页规则不变 |
 | 2026-11-26 | 用户 | 团队错题改按各场实际交卷人次统计，取消 10 人和 50% 的入集门槛；每份可比已交卷答卷计一次，部分得分和零分（含未作答）计错，人工最终分优先。跨场错误率为累计错误人次除以累计交卷人次，保留 `sampleSize`、`isErrorProne`、`errorProneOnly` 字段名并更新其含义；删除不再使用的两项门槛常量 | 题库统计、团队错题排序及前 N 道组卷、列表和详情文案；个人错题、原答卷分数及表结构不变 |
 | 2026-11-27 | 用户 | 标记资料定制：资料生成增加可选 `documentMode=marked`，管理员先调用只读解析预览；编号保留父子层级，★ 向下继承，熟记内容中的 <> 由程序构造原文填空，普通内容仅判断和选择。完整父条目同源互斥，后续补题复用结构与规则；普通模式及旧调用默认不变 | migration 013、来源目录与任务 DTO、标记解析及填空构造、题型约束、生成与定向补题、管理端解析预览；原题、历史试卷和成绩不自动改写 |
+| 2026-11-27 | 用户 | 单文档流程简化：新界面从文档直接生成或按题量补题，取消预览、考点、来源选择和难度操作；新题内部固定 `normal`。新增 `POST /question-bank/document-generate`，接收 `{libraryFileId,quantity?}`；旧目录按文档查询数量并确认清理，禁止活动任务期间清理，不删除题库或历史考试。原有范围限制明确展示、由管理员主动清除；条目归组保留已保存身份，不再推测旧题手工标记 | 文档生成与补题服务、旧目录清理接口、题库与组卷界面、入库与编辑组件、说明文档；不新增迁移、不自动改写旧题字段或旧抽题规则，旧通用接口继续兼容 |

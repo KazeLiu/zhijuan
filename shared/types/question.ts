@@ -46,9 +46,17 @@ export interface SourceRef {
   quote: string
 }
 
+export interface ScenarioContext {
+  groupId: string
+  material: string
+  index: number
+  total: number
+}
+
 /* ------------------------------ 管理端题目 ------------------------------ */
 
 export interface QuestionAdminDTO {
+  scenario?: ScenarioContext | null
   id: string
   position: number
   type: QuestionType
@@ -65,6 +73,7 @@ export interface QuestionAdminDTO {
 
 /** PUT /admin/exams/:id/questions 的输入项；position 由数组顺序决定 */
 export interface QuestionDraftInput {
+  scenario?: ScenarioContext | null
   /** 传已有题目的 id 表示更新，省略表示新增 */
   id?: string
   type: QuestionType
@@ -85,6 +94,7 @@ export interface CandidateBlank {
 
 /** 考生题目：不包含标准答案、解析、资料原文 */
 export interface CandidateQuestion {
+  scenario?: ScenarioContext | null
   id: string
   position: number
   type: QuestionType
@@ -110,6 +120,7 @@ export type AnswerMap = Record<string, CandidateAnswer | null>
 /* ------------------------------ 结果页题目 ------------------------------ */
 
 export interface QuestionResultDTO {
+  scenario?: ScenarioContext | null
   id: string
   position: number
   type: QuestionType

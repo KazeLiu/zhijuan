@@ -158,7 +158,7 @@ function handlePageChange(next: number): void {
       v-else-if="rows.length === 0"
       state="empty"
       title="还没有场次"
-      description="新建一个草稿场次，上传资料后即可让 AI 出题。"
+      description="新建一个草稿场次，设好题量后从题库组卷即可发布。"
     >
       <template #default>
         <el-button type="primary" @click="openCreate">新建场次</el-button>

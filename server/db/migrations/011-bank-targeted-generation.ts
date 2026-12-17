@@ -1,5 +1,5 @@
 import type { Migration } from '../types'
-import type { BankGenerationPlan } from '../../services/bank-generation-plan'
+import type { BankGenerationPlan } from '../legacy-generation'
 import { saveGenerationSource } from '../queries/bank-generation-sources'
 
 export const migration: Migration = {

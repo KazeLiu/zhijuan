@@ -6,12 +6,14 @@ import type {
   QuestionOption,
   QuestionType,
   SourceRef,
+  ScenarioContext,
 } from '../../../shared/types/question'
 import { QUESTION_TYPES } from '../../../shared/types/question'
 import { allocateUnits } from '../../services/grading'
 
 /** questions 表行（JSON 列已解析） */
 export interface QuestionRow {
+  scenario: ScenarioContext | null
   id: string
   examId: string
   position: number
@@ -40,6 +42,7 @@ interface RawQuestionRow {
   source_bank_item_id: string | null
   source_bank_item_version: number | null
   source_bank_group_key?: string | null
+  scenario_json?: string | null
 }
 
 function parseArray<T>(raw: string): T[] {
@@ -86,6 +89,7 @@ function mapQuestionRow(row: RawQuestionRow): QuestionRow {
     position: Number(row.position),
     type,
     stem: row.stem,
+    scenario: row.scenario_json ? JSON.parse(row.scenario_json) as ScenarioContext : null,
     options: parseArray<QuestionOption>(row.options_json).filter(
       (option) => typeof option?.id === 'string' && typeof option?.text === 'string',
     ),
@@ -121,6 +125,7 @@ export function findQuestion(db: DatabaseSync, examId: string, questionId: strin
 }
 
 export interface QuestionInsert {
+  scenario?: ScenarioContext | null
   id: string
   examId: string
   position: number
@@ -138,8 +143,8 @@ export interface QuestionInsert {
 export function insertQuestion(db: DatabaseSync, question: QuestionInsert, now: number): void {
   db.prepare(
     `INSERT INTO questions (id, exam_id, position, type, stem, options_json, answer_definition_json,
-      explanation, source_refs_json, max_score_units, created_at, updated_at, source_bank_item_id, source_bank_item_version, source_bank_group_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      explanation, source_refs_json, max_score_units, created_at, updated_at, source_bank_item_id, source_bank_item_version, source_bank_group_key, scenario_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     question.id,
     question.examId,
@@ -156,6 +161,7 @@ export function insertQuestion(db: DatabaseSync, question: QuestionInsert, now: 
     question.bankOrigin?.itemId ?? null,
     question.bankOrigin?.version ?? null,
     question.bankGroupKey ?? null,
+    question.scenario ? JSON.stringify(question.scenario) : null,
   )
 }
 
@@ -184,6 +190,7 @@ export function findQuestionsReferencingDocument(db: DatabaseSync, examId: strin
 /** 管理端题目 DTO（含标准答案与解析） */
 export function toQuestionAdminDTO(row: QuestionRow): QuestionAdminDTO {
   return {
+    scenario: row.scenario,
     id: row.id,
     position: row.position,
     type: row.type,
@@ -214,6 +221,7 @@ export function toCandidateQuestionDTO(row: QuestionRow): CandidateQuestion {
   const blanks = row.answerDefinition.blanks
   const blankUnits = blanks.length > 0 ? allocateUnits(row.maxScoreUnits, blanks.length) : []
   return {
+    scenario: row.scenario,
     id: row.id,
     position: row.position,
     type: row.type,

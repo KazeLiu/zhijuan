@@ -16,8 +16,8 @@ const navItems = [
   { path: '/admin', label: '概览' },
   { path: '/admin/exams', label: '考试场次' },
   { path: '/admin/rolling', label: '滚动出题' },
-  { path: '/admin/library', label: '资料库' },
   { path: '/admin/question-bank', label: '题库' },
+  { path: '/admin/papers', label: '试卷列表' },
   { path: '/admin/mistakes', label: '错题集' },
   { path: '/admin/settings', label: '模型设置' },
 ]
@@ -26,10 +26,10 @@ const activePath = computed(() => {
   const path = route.path
   if (path.startsWith('/admin/exams')) return '/admin/exams'
   if (path.startsWith('/admin/rolling')) return '/admin/rolling'
-  if (path.startsWith('/admin/library')) return '/admin/library'
   if (path.startsWith('/admin/question-bank')) return '/admin/question-bank'
+  if (path === '/admin/papers') return '/admin/papers'
   if (path.startsWith('/admin/mistakes')) return '/admin/mistakes'
-  if (path.startsWith('/admin/settings')) return '/admin/settings'
+  if (path === '/admin/settings') return '/admin/settings'
   return '/admin'
 })
 
@@ -69,7 +69,7 @@ watch(() => route.fullPath, () => {
           {{ item.label }}
         </el-menu-item>
       </el-menu>
-      <div class="admin-sidebar__foot zj-muted">AI 出题 · 在线答题</div>
+      <div class="admin-sidebar__foot zj-muted">题库组卷 · 在线答题</div>
     </aside>
 
     <div class="admin-body">

@@ -1,25 +1,24 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  CHOICE_OPTION_IDS,
   MAX_QUESTIONS,
   MIN_QUESTIONS,
   SCORE_TOTAL_UNITS,
   TRUE_FALSE_OPTIONS,
 } from '../../shared/constants'
 import type { ExamRow } from '../db/queries/exams'
-import { findExam, touchExamVersion } from '../db/queries/exams'
-import { findActiveJob } from '../db/queries/jobs'
+import { findExam, touchExamVersion, updateExamDraft } from '../db/queries/exams'
 import { deleteQuestionsNotIn, findQuestion, insertQuestion, listQuestions, type QuestionRow } from '../db/queries/questions'
 import type { AnswerDefinition, BlankDefinition, QuestionDraftInput, QuestionOption, QuestionType, SourceRef } from '../../shared/types/question'
+import type { BankQuestionType } from '../../shared/types/question-bank'
 import { allocateUnits, findQuestionStructureIssue, normalizeBlank } from './grading'
-import { validateSourceRefs } from './documents'
 import { ApiFailure, throwApi } from '../utils/respond'
 import { withTransaction } from '../utils/db'
 import { isPlainObject } from '../utils/validate'
 import { bankContentKey } from './question-bank-stats'
 import { findBankDuplicate } from '../db/queries/question-bank'
 import { regradeSubmittedAttempts } from './regrading'
+import { findRollingPaperIssue, rollingQuestionScoreUnits } from './rolling-paper'
 
 /** 规范化后的题目（id / position / 分值由服务端决定） */
 export interface PreparedQuestion {
@@ -59,8 +58,8 @@ function normalizeOptions(raw: unknown, type: QuestionType, index: number): Ques
   if (!Array.isArray(raw)) {
     throwApi('QUESTION_SET_INVALID', `第 ${index + 1} 题缺少选项`, { index, reason: 'options 不是数组' })
   }
-  if (raw.length !== CHOICE_OPTION_IDS.length) {
-    throwApi('QUESTION_SET_INVALID', `第 ${index + 1} 题必须恰好 4 个选项`, {
+  if (raw.length < 2 || raw.length > 26) {
+    throwApi('QUESTION_SET_INVALID', `第 ${index + 1} 题需要 2–26 个选项`, {
       index,
       reason: `实际 ${raw.length} 个`,
     })
@@ -68,7 +67,7 @@ function normalizeOptions(raw: unknown, type: QuestionType, index: number): Ques
   return raw.map((item, optionIndex) => {
     const option = asObject(item, index, 'options')
     const text = asText(option.text, index, 'options', '选项文本')
-    const id = CHOICE_OPTION_IDS[optionIndex]
+    const id = String.fromCharCode(65 + optionIndex)
     if (!id) throw new ApiFailure('QUESTION_SET_INVALID', '选项 ID 分配失败')
     return { id, text: text.trim() }
   })
@@ -143,7 +142,7 @@ function normalizeCorrectOptionIds(raw: unknown, inputOptions: unknown, type: Qu
   for (const id of ids) {
     const trimmed = id.trim()
     const inputIndex = inputIds.indexOf(trimmed)
-    const target = inputIndex >= 0 ? CHOICE_OPTION_IDS[inputIndex] : trimmed.toUpperCase()
+    const target = inputIndex >= 0 ? String.fromCharCode(65 + inputIndex) : trimmed.toUpperCase()
     if (target && !mapped.includes(target)) mapped.push(target)
   }
   return mapped
@@ -158,7 +157,7 @@ export function prepareQuestionContent(input: Record<string, unknown>, index: nu
     throwApi('QUESTION_SET_INVALID', `第 ${index + 1} 题的题型不合法`, { index, reason: 'unknown type' })
   }
   const rawStem = asText(input.stem, index, 'stem', '题干').trim()
-  const explanation = asText(input.explanation, index, 'explanation', '解析').trim()
+  const explanation = input.explanation === undefined ? '' : asText(input.explanation, index, 'explanation', '解析').trim()
   const options = normalizeOptions(input.options, type, index)
   const answerDefinitionRaw = asObject(input.answerDefinition, index, 'answerDefinition')
   const { stem, blanks } = normalizeBlanks(answerDefinitionRaw.blanks, type, rawStem, index)
@@ -178,7 +177,7 @@ export function prepareQuestionContent(input: Record<string, unknown>, index: nu
 export function prepareQuestionInput(raw: unknown, index: number): PreparedQuestion {
   const input = asObject(raw, index, 'question')
   const content = prepareQuestionContent(input, index)
-  const sourceRefsRaw = input.sourceRefs
+  const sourceRefsRaw = input.sourceRefs ?? []
   if (!Array.isArray(sourceRefsRaw)) {
     throwApi('QUESTION_SET_INVALID', `第 ${index + 1} 题缺少资料引用`, { index, reason: 'sourceRefs 不是数组' })
   }
@@ -297,10 +296,13 @@ function replaceQuestions(
   prepared: PreparedQuestion[],
   existingQuestions: QuestionRow[],
   now: number,
+  fixedRolling: boolean,
 ): BankSyncSource[] {
-  const units = prepared.length > 0 ? allocateUnits(SCORE_TOTAL_UNITS, prepared.length) : []
   // 既有题目 id 集合：保留传入的 id 以免前端持有的引用失效，其余一律新建
   const existingById = new Map(existingQuestions.map((question) => [question.id, question]))
+  const units = fixedRolling
+    ? prepared.map((question) => rollingQuestionScoreUnits({ ...question, scenario: question.existingId ? existingById.get(question.existingId)?.scenario : null }))
+    : prepared.length > 0 ? allocateUnits(SCORE_TOTAL_UNITS, prepared.length) : []
   // 整体替换：先清空旧题（草稿阶段不可能存在答卷，answers 无残留），再按顺序重写
   deleteQuestionsNotIn(db, examId, [])
   const keepIds: string[] = []
@@ -323,6 +325,7 @@ function replaceQuestions(
         maxScoreUnits: units[index] ?? 0,
         bankOrigin: prior?.bankOrigin ?? null,
         bankGroupKey: prior?.bankGroupKey ?? null,
+        scenario: prior?.scenario ?? null,
       },
       now,
     )
@@ -450,21 +453,43 @@ export function saveQuestions(
         reason: ended ? 'ended' : 'published',
       })
     }
-    if (findActiveJob(db, examId)) {
-      throw new ApiFailure('EXAM_HAS_ACTIVE_JOB', '出题任务进行中，暂不能修改题目')
-    }
     if (exam.version !== expectedVersion) {
       throw new ApiFailure('VERSION_CONFLICT', '场次已被更新，请刷新后重试', { serverVersion: exam.version })
     }
-    prepared.forEach((question, index) => {
-      validateSourceRefs(db, examId, question.sourceRefs, index)
-    })
     const existingQuestions = listQuestions(db, examId)
+    if (exam.blueprint.scoring === 'rolling_fixed') {
+      const existingById = new Map(existingQuestions.map((question) => [question.id, question]))
+      const candidates = prepared.map((question) => ({ ...question, scenario: question.existingId ? existingById.get(question.existingId)?.scenario : null }))
+      const issue = findRollingPaperIssue(candidates)
+      if (issue) throw new ApiFailure('EXAM_STRUCTURE_LOCKED', issue)
+      if (exam.status === 'published' && candidates.some((question) => {
+        const prior = question.existingId ? existingById.get(question.existingId) : undefined
+        return prior && rollingQuestionScoreUnits(question) !== prior.maxScoreUnits
+      })) throw new ApiFailure('EXAM_STRUCTURE_LOCKED', '固定滚动试卷暂停期间不能改变每题空位数量，填空仍按每空 1 分计分')
+    }
+    const groups = new Map<string, QuestionRow[]>()
+    for (const question of existingQuestions) {
+      if (!question.scenario) continue
+      const group = groups.get(question.scenario.groupId) ?? []
+      group.push(question); groups.set(question.scenario.groupId, group)
+    }
+    for (const group of groups.values()) {
+      const ids = new Set(group.map((question) => question.id))
+      const positions = prepared.flatMap((question, index) => question.existingId && ids.has(question.existingId) ? [index] : [])
+      if (positions.length && (positions.length !== group.length || positions.at(-1)! - positions[0]! + 1 !== group.length)) throw new ApiFailure('EXAM_STRUCTURE_LOCKED', `从第 ${group[0]!.position} 题开始的情景组必须整体保留或删除，子题需连续排列`)
+      if (positions.some((index) => prepared[index]!.type !== 'single_choice')) throw new ApiFailure('EXAM_STRUCTURE_LOCKED', '情景子题必须保持单选题，不能单独修改题型')
+    }
     const written =
       exam.status === 'draft'
-        ? replaceQuestions(db, examId, prepared, existingQuestions, now)
+        ? replaceQuestions(db, examId, prepared, existingQuestions, now, exam.blueprint.scoring === 'rolling_fixed')
         : updateQuestionContents(db, examId, prepared, existingQuestions, now)
-    touchExamVersion(db, examId, now)
+    if (exam.status === 'draft' && exam.blueprint.scoring === 'rolling_fixed') {
+      const counts = countByType(listQuestions(db, examId))
+      updateExamDraft(db, examId, { ...exam, blueprint: { ...exam.blueprint,
+        singleChoice: counts.single_choice, multipleChoice: counts.multiple_choice,
+        trueFalse: counts.true_false, fillBlank: counts.fill_blank, scenario: counts.scenario,
+      } }, now)
+    } else touchExamVersion(db, examId, now)
     // 同一事务内同步题库，避免题目内容与题库条目出现中间态
     const sync = syncBankItems(db, written, now)
     if (exam.status === 'published') regradeSubmittedAttempts(db, examId, now)
@@ -484,13 +509,19 @@ export function listQuestionsOfExam(db: DatabaseSync, examId: string): QuestionR
 }
 
 /** 各题型实际数量与 blueprint 对比（发布预检 3） */
-export function countByType(questions: QuestionRow[]): Record<QuestionType, number> {
-  const counts: Record<QuestionType, number> = {
+export function countByType(questions: QuestionRow[]): Record<BankQuestionType, number> {
+  const counts: Record<BankQuestionType, number> = {
     single_choice: 0,
     multiple_choice: 0,
     true_false: 0,
     fill_blank: 0,
+    scenario: 0,
   }
-  for (const question of questions) counts[question.type] += 1
+  const groups = new Set<string>()
+  for (const question of questions) {
+    if (question.scenario) groups.add(question.scenario.groupId)
+    else counts[question.type] += 1
+  }
+  counts.scenario = groups.size
   return counts
 }
