@@ -8,8 +8,9 @@ node_modules/
 .cache/
 dist/
 
-# 本地导出的离线容器镜像
+# 本地导出的离线容器镜像与离线交付包
 /zhijuan-image*.tar
+/zhijuan-offline/
 
 # 私有数据：SQLite 主库与 WAL 辅助文件、上传的资料原件（设计 §2.2 / §13.1）
 data/
