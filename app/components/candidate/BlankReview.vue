@@ -13,7 +13,7 @@ const corrections = computed(() => {
   return props.acceptedAnswers.map((answer) => {
     const expected = Array.from(compactBlankText(answer))
     return given.length !== expected.length
-      ? [{ text: answer, mismatch: false }]
+      ? [{ text: answer, mismatch: true }]
       : expected.map((text, index) => ({ text, mismatch: text.toLowerCase() !== given[index]?.toLowerCase() }))
   })
 })

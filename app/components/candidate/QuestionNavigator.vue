@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { AnswerProgress } from '~/utils/answer'
 
+type NavigationStatus = AnswerProgress | 'wrong'
+
 interface Props {
-  statuses: AnswerProgress[]
+  statuses: NavigationStatus[]
   currentIndex: number
   disabled?: boolean
   viewOnly?: boolean
@@ -10,7 +12,7 @@ interface Props {
 
 withDefaults(defineProps<Props>(), { disabled: false })
 const emit = defineEmits<{ select: [index: number] }>()
-const labels: Record<AnswerProgress, string> = { answered: '已答', partial: '未完成', unanswered: '未答' }
+const labels: Record<NavigationStatus, string> = { answered: '已答', wrong: '答错', partial: '未完成', unanswered: '未答' }
 </script>
 
 <template>
@@ -33,6 +35,7 @@ const labels: Record<AnswerProgress, string> = { answered: '已答', partial: '�
     </div>
     <ul class="q-nav__legend">
       <li><span class="q-nav__dot q-nav__dot--answered" />{{ viewOnly ? '已看' : '已答' }}</li>
+      <li v-if="statuses.includes('wrong')"><span class="q-nav__dot q-nav__dot--wrong" />答错</li>
       <li v-if="!viewOnly"><span class="q-nav__dot q-nav__dot--partial" />未完成</li>
       <li><span class="q-nav__dot q-nav__dot--unanswered" />{{ viewOnly ? '未看' : '未答' }}</li>
     </ul>
@@ -75,11 +78,11 @@ const labels: Record<AnswerProgress, string> = { answered: '已答', partial: '�
 }
 
 .q-nav__item:hover:not(:disabled) {
-  border-color: var(--zj-primary);
+  border-color: var(--nav-accent, var(--zj-primary));
 }
 
 .q-nav__item--current {
-  outline: 2px solid var(--zj-primary);
+  outline: 2px solid var(--nav-accent, var(--zj-primary));
   outline-offset: 1px;
   font-weight: 500;
 }
@@ -88,6 +91,14 @@ const labels: Record<AnswerProgress, string> = { answered: '已答', partial: '�
   background: var(--zj-primary-weak);
   border-color: var(--zj-primary);
   color: var(--zj-primary);
+}
+
+.q-nav__item--wrong,
+.q-nav__dot--wrong {
+  --nav-accent: #991b1b;
+  background: var(--nav-accent);
+  border-color: var(--nav-accent);
+  color: #fff;
 }
 
 .q-nav__item--unanswered {
@@ -102,7 +113,7 @@ const labels: Record<AnswerProgress, string> = { answered: '已答', partial: '�
 .q-nav__legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
@@ -113,7 +124,7 @@ const labels: Record<AnswerProgress, string> = { answered: '已答', partial: '�
 .q-nav__legend li {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .q-nav__dot {

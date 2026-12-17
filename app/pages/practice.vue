@@ -49,6 +49,8 @@ const statuses = computed<AnswerProgress[]>(() => queue.value.map((_item, index)
   if (parts.every((status) => status === 'unanswered')) return 'unanswered'
   return parts.every((status) => status === 'answered') ? 'answered' : 'partial'
 }))
+const navigationStatuses = computed(() => statuses.value.map((status, index) =>
+  round.pages[index]?.feedback?.correct === false ? 'wrong' : status))
 const completedOnPaper = computed(() => statuses.value.filter((status) => status === 'answered').length)
 const paperDrafts = computed(() => queue.value.flatMap((item, index) => {
   const entry = round.pages[index]
@@ -500,11 +502,11 @@ function reset() {
           </div>
         </div>
         <aside class="practice__aside" :class="{ 'practice__aside--paper': layout === 'paper' }">
-          <CandidateQuestionNavigator :statuses="statuses" :current-index="round.index" :disabled="busy" :view-only="showAnswers" @select="goTo" />
+          <CandidateQuestionNavigator :statuses="navigationStatuses" :current-index="round.index" :disabled="busy" :view-only="showAnswers" @select="goTo" />
         </aside>
       </div>
       <el-drawer v-model="navDrawer" title="题号导航" size="86%" @closed="finishPaperJump">
-        <CandidateQuestionNavigator :statuses="statuses" :current-index="round.index" :disabled="busy" :view-only="showAnswers" @select="goTo" />
+        <CandidateQuestionNavigator :statuses="navigationStatuses" :current-index="round.index" :disabled="busy" :view-only="showAnswers" @select="goTo" />
       </el-drawer>
     </template>
 
