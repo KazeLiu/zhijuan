@@ -261,18 +261,30 @@ onBeforeUnmount(() => {
             </span>
           </header>
 
+          <div v-if="question.scenario" class="rq__material">
+            <div class="rq__material-head">
+              情景材料
+              <span class="zj-muted">第 {{ question.scenario.index }} / {{ question.scenario.total }} 小题</span>
+            </div>
+            <p class="rq__material-body">{{ question.scenario.material }}</p>
+          </div>
+
           <p class="rq__stem">{{ formatQuestionStem(question.stem, question.type) }}</p>
+
+          <ul v-if="question.type === 'single_choice' || question.type === 'multiple_choice'" class="rq__options">
+            <li v-for="option in question.options" :key="option.id">{{ option.id }}. {{ option.text }}</li>
+          </ul>
 
           <dl class="rq__rows">
             <div class="rq__row">
               <dt>我的答案</dt>
               <dd :class="{ 'rq__unanswered': question.unanswered }">
-                {{ question.unanswered ? '未作答' : describeAnswer(question, question.userAnswer) }}
+                {{ describeReviewAnswer(question) }}
               </dd>
             </div>
             <div class="rq__row">
               <dt>正确答案</dt>
-              <dd>{{ describeCorrectAnswer(question.type, question.options, question.correctAnswer.optionIds, question.correctAnswer.blanks) }}</dd>
+              <dd>{{ describeReviewCorrectAnswer(question) }}</dd>
             </div>
             <div v-if="question.manualReviewed" class="rq__row">
               <dt>自动判分</dt>
@@ -281,16 +293,6 @@ onBeforeUnmount(() => {
             <div v-if="question.explanation" class="rq__row">
               <dt>解析</dt>
               <dd class="rq__explanation">{{ question.explanation }}</dd>
-            </div>
-            <div v-if="question.sourceRefs.length > 0" class="rq__row">
-              <dt>资料引用</dt>
-              <dd>
-                <ul class="rq__refs">
-                  <li v-for="(ref, index) in question.sourceRefs" :key="`${ref.documentId}-${index}`">
-                    <span class="zj-muted">{{ ref.locator }}</span> {{ ref.quote }}
-                  </li>
-                </ul>
-              </dd>
             </div>
           </dl>
         </article>
@@ -478,6 +480,15 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
+.rq__options {
+  margin: 0 0 12px;
+  padding-left: 24px;
+  line-height: 1.7;
+  color: var(--zj-text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .rq__rows {
   margin: 0;
   display: flex;
@@ -511,9 +522,29 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
-.rq__refs {
-  margin: 0;
-  padding-left: 20px;
+.rq__material {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: var(--zj-radius);
+  background: var(--zj-surface-muted);
+  border: 1px solid var(--zj-border);
+}
+
+.rq__material-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--zj-text-muted);
+}
+
+.rq__material-body {
+  margin: 8px 0 0;
+  font-size: 15px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 768px) {

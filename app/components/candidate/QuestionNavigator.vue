@@ -1,23 +1,16 @@
 <script setup lang="ts">
-/** 题号面板（契约 §10.2）：当前 / 已答 / 未答三态，窄屏由父级放进抽屉 */
-import type { AnswerMap, CandidateQuestion } from '#shared/types'
+import type { AnswerProgress } from '~/utils/answer'
 
 interface Props {
-  questions: CandidateQuestion[]
-  answers: AnswerMap
+  statuses: AnswerProgress[]
   currentIndex: number
   disabled?: boolean
+  viewOnly?: boolean
 }
 
-const props = withDefaults(defineProps<Props>(), { disabled: false })
+withDefaults(defineProps<Props>(), { disabled: false })
 const emit = defineEmits<{ select: [index: number] }>()
-
-function statusOf(index: number): 'current' | 'answered' | 'unanswered' {
-  const question = props.questions[index]
-  if (!question) return 'unanswered'
-  if (index === props.currentIndex) return 'current'
-  return isAnswerEmpty(props.answers[question.id] ?? null) ? 'unanswered' : 'answered'
-}
+const labels: Record<AnswerProgress, string> = { answered: '已答', partial: '未完成', unanswered: '未答' }
 </script>
 
 <template>
@@ -25,13 +18,13 @@ function statusOf(index: number): 'current' | 'answered' | 'unanswered' {
     <p class="q-nav__title">题目导航</p>
     <div class="q-nav__grid">
       <button
-        v-for="(question, index) in questions"
-        :key="question.id"
+        v-for="(status, index) in statuses"
+        :key="index"
         type="button"
         class="q-nav__item"
-        :class="[`q-nav__item--${statusOf(index)}`]"
+        :class="[`q-nav__item--${status}`, { 'q-nav__item--current': index === currentIndex }]"
         :aria-current="index === currentIndex ? 'true' : undefined"
-        :aria-label="`第 ${index + 1} 题${statusOf(index) === 'answered' ? '，已答' : '，未答'}`"
+        :aria-label="`第 ${index + 1} 题，${viewOnly ? (status === 'answered' ? '已看' : '未看') : labels[status]}`"
         :disabled="disabled"
         @click="emit('select', index)"
       >
@@ -39,9 +32,9 @@ function statusOf(index: number): 'current' | 'answered' | 'unanswered' {
       </button>
     </div>
     <ul class="q-nav__legend">
-      <li><span class="q-nav__dot q-nav__dot--current" />当前</li>
-      <li><span class="q-nav__dot q-nav__dot--answered" />已答</li>
-      <li><span class="q-nav__dot q-nav__dot--unanswered" />未答</li>
+      <li><span class="q-nav__dot q-nav__dot--answered" />{{ viewOnly ? '已看' : '已答' }}</li>
+      <li v-if="!viewOnly"><span class="q-nav__dot q-nav__dot--partial" />未完成</li>
+      <li><span class="q-nav__dot q-nav__dot--unanswered" />{{ viewOnly ? '未看' : '未答' }}</li>
     </ul>
   </nav>
 </template>
@@ -64,6 +57,9 @@ function statusOf(index: number): 'current' | 'answered' | 'unanswered' {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
   gap: 8px;
+  max-height: min(58vh, 540px);
+  overflow-y: auto;
+  padding: 3px;
 }
 
 .q-nav__item {
@@ -83,8 +79,8 @@ function statusOf(index: number): 'current' | 'answered' | 'unanswered' {
 }
 
 .q-nav__item--current {
-  border-color: var(--zj-primary);
-  box-shadow: 0 0 0 2px var(--zj-primary-weak);
+  outline: 2px solid var(--zj-primary);
+  outline-offset: 1px;
   font-weight: 500;
 }
 
@@ -128,9 +124,10 @@ function statusOf(index: number): 'current' | 'answered' | 'unanswered' {
   display: inline-block;
 }
 
-.q-nav__dot--current {
-  border-color: var(--zj-primary);
-  box-shadow: 0 0 0 2px var(--zj-primary-weak);
+.q-nav__item--partial,
+.q-nav__dot--partial {
+  background: var(--el-color-warning-light-9);
+  border-color: var(--el-color-warning);
 }
 
 .q-nav__dot--answered {

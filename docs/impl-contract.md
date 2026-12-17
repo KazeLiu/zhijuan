@@ -724,7 +724,7 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 | --- | --- | --- | --- | --- |
 | `app/pages/index.vue` | `/` | `default` | `GET /api/auth/session` → 未登录显示姓名登录卡片；考生登录成功后主动获取 `GET /api/exams/current` | 管理员进入管理端；考生查看考试信息，自行点击开始、续答或查看成绩；请求完成前显示加载状态，无考试时显示下一场时间与「我的记录」入口 |
 | `app/pages/my-attempts.vue` | `/my-attempts` | `default` | `GET /api/me/attempts?page` | 每页 20，行点击 → 已交卷进结果页、进行中进作答页 |
-| `app/pages/my-mistakes.vue` | `/my-mistakes` | `default` | `GET /api/me/mistakes?page&query&type` | 仅本人已交卷且已公开答案的未满分题目，每页 20；查看答案、解析及来源成绩 |
+| `app/pages/my-mistakes.vue` | `/my-mistakes` | `default` | `GET /api/me/mistakes?page&query&type&source` | 本人的考试错题、刷题错题分别查询，每页 20；查看答案、解析，考试错题可跳转来源成绩 |
 | `app/pages/exams/[examId]/attempt.vue` | `/exams/:examId/attempt` | `default` | `GET /api/attempts/:id`（id 由 `POST /api/attempts/start` 得到） | 逐题作答、自动保存、正计时、交卷确认（§10） |
 | `app/pages/attempts/[attemptId]/result.vue` | `/attempts/:attemptId/result` | `default` | `GET /api/attempts/:id/result` | 立即展示总分/用时/本人答案；`canReveal` 决定是否展示逐题解析；`after_exam` 显示公开时刻并在到时自动刷新 |
 | 登录卡片组件 | 由 `index.vue` 内联或 `components/candidate/NameLoginCard.vue` | — | — | 姓名输入框 + 提交；错误时展示 `error.message` |
@@ -755,18 +755,18 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 
 ### 10.2 作答页（design §6.2 / §6.3）
 
-- 单题主视图 + 右侧/底部题号面板：当前/已答/未答三态；窄屏题号面板收进抽屉。
-- 选项单击**只选中不跳题**；切题用上一题/下一题按钮或题号；最后一题显示「交卷」。
+- 滚动模式逐题显示，考卷模式连续显示全卷、横排选择项并在卷尾交卷。版式可随时切换，共用作答状态。两种版式均有题号面板，窄屏收进抽屉。绿色为已答、黄色为多空题漏填或多选题仅选一项、白色为未答；当前题用描边单独标记。
+- 选项单击**只选中不跳题**；滚动模式用上一题/下一题或题号切换，考卷模式点题号滚动定位。
 - 填空题每空下方标注该空分值；多选提示「可多选」；填空提示「每空最多 20 字」与「不区分大小写」，编辑器不提供大小写开关。
-- 填空题对外显示的题干将 `{{b1}}` 等内部标识渲染为 `_____`，作答、结果和管理端预览保持一致；保存的题干、编辑字段及答案空位 ID 保持原格式，以便绑定和判分。判断题按钮以绿色勾、红色叉分别表示正确与错误，不把 `true` / `false` 作为图标文本。
-- 交卷确认弹窗显示已答 X 题 / 未答 Y 题；允许空题交卷。
+- 填空题将 `{{b1}}` 等内部标识渲染为下划线；考卷模式在下划线上直接输入，滚动模式在题干下填写。保存的题干和空位 ID 不变。判断题按钮以绿色勾、红色叉分别表示正确与错误，不把 `true` / `false` 作为图标文本。
+- 交卷确认显示已答、未完成、未答题数；允许空题交卷。
 
 ### 10.3 自动保存与计时
 
 - 输入变化 600ms 防抖（`AUTOSAVE_DEBOUNCE_MS`）；保存状态三种展示：保存中 / 已保存（含时间）/ 保存失败 + 重试。
 - **串行**保存队列：同一时刻只有一个 PATCH 在飞，后续变更排队；旧响应不得覆盖新输入（用本地版本号守卫）。
 - 每次保存成功后用响应的 `version` 覆盖本地 `version`。
-- 切题前若有未完成保存，必须 `await` 队列排空再切换；失败或冲突须结束等待，保留最新输入，并提供重试或冲突处理入口。
+- 滚动模式切题前若有未完成保存，必须 `await` 队列排空再切换；考卷内滚动定位不阻塞后台保存。保存失败或冲突时保留最新输入，并提供重试或冲突处理入口。
 - `409 VERSION_CONFLICT`：暂停整个保存队列及后续防抖请求；弹窗提供「用服务器版本刷新」（确认后重新载入整份答卷并清理旧队列）与「复制全部未保存答案」，同时提供可手动复制的文本；**不得静默覆盖**，也不实现"用我的覆盖服务器"。
 - 交卷：先排空保存队列，再 `POST /submit` 带本地完整快照 + 最新 `version`；若返回 `409 VERSION_CONFLICT`，刷新后让用户重新确认交卷。
 - 计时：只显示已用时间 `HH:MM:SS`（`serverNow - startedAt`，`font-variant-numeric: tabular-nums`）。用「服务端时钟偏移」校准：`offset = serverNow - Date.now()`，显示 `Date.now() + offset - startedAt`。每 60 秒或 `visibilitychange` 时用一次轻量请求（`GET /api/attempts/:id`）重新同步；**不显示倒计时**。
@@ -782,7 +782,11 @@ function examPhase(exam: { status: 'draft' | 'published'; startsAt: number; ends
 - 不出现「待批阅」等不存在状态。
 - 延迟公开的等待使用响应中的 `serverNow` 校准，重新请求间隔至少 1 秒，不能因客户端时钟偏快形成无间隔请求。
 
-个人错题接口 `GET /api/me/mistakes` 使用 `requireSession` 得到的规范化姓名，忽略客户端提供的姓名或答卷身份。支持 `page`、题干 `query`、题型 `type` 筛选，返回分页记录。服务端先限定本人已交卷记录、`COALESCE(override_score_units, auto_score_units, 0) < max_score_units` 及答案公开条件，再计数和分页；`after_exam` 使用 `MIN(ends_at, COALESCE(ended_at, ends_at))` 判定公开时刻。未作答也纳入个人错题，复核成满分后自然移除，不改变团队错题统计口径。
+个人错题接口 `GET /api/me/mistakes` 使用 `requireSession` 得到的规范化姓名。支持 `page`、题干 `query`、题型 `type`、归档原卷 `paperTitle`；`source=exam`（默认）还可按考试 `examId` 筛选。响应在分页字段之外返回 `filters: { exams, papers }`。考试错题仅取本人已交卷、答案已公开、最终未满分且未个人删除的题目；只有填空题可未作答。`after_exam` 使用 `MIN(ends_at, COALESCE(ended_at, ends_at))` 判定公开时刻。复核成满分后自然移除。
+
+`source=practice` 读取独立的 `practice_mistakes`。刷题提交后未答对的题按姓名、题库条目与子题位置保存最近一次错答快照。考试、团队错题统计及组卷沿用正式考试的数据。
+
+`DELETE /api/me/mistakes` 保留单条请求 `{ id, attemptId? }`，批量请求用 `{ items: [{ id, attemptId? }] }`。考试错题须带 `attemptId`，刷题错题只传 `id`；一批只接受一种来源。服务端校验整批后在同一事务内按会话姓名限定记录，返回 `{ ok: true, deletedCount }`，其中 `deletedCount` 为实际移除条数。考试错题只写入个人隐藏标记，刷题错题删除个人快照。个人列表和错题优先不再读取这些记录，原答卷和管理员统计不变。
 
 入口页在共享会话切换到已登录姓名后清理旧身份缓存、同步入口会话并主动加载场次，不依赖随后可能已卸载的登录卡片事件。管理员登录直接使用登录响应的 `landing` 跳转。
 

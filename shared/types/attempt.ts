@@ -83,13 +83,18 @@ export interface AttemptResultDTO {
   questions: QuestionResultDTO[] | null
 }
 
-/** 个人错题集单题：本人已公开的未满分题目（含部分得分、零分与未作答） */
+/** 个人错题集单题：本人已公开的未满分题目。只有填空题纳入未作答记录。 */
 export interface MyMistakeQuestionDTO extends Omit<QuestionResultDTO, 'blanks' | 'sourceRefs'> {
   attemptId: string
   examId: string
   examTitle: string
   examTimeZone: string
   submittedAt: EpochMs
+}
+
+export interface MyMistakeFilters {
+  exams: Array<Pick<MyMistakeQuestionDTO, 'examId' | 'examTitle'>>
+  papers: string[]
 }
 
 /** 「我的记录」列表行 */

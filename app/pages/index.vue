@@ -121,7 +121,7 @@ async function enterExam(item: AvailableExamItem): Promise<void> {
   <section class="entry">
     <header class="entry__head">
       <h1 class="entry__title">知卷</h1>
-      <p class="entry__subtitle zj-muted">AI 出题 · 在线答题 · 交卷即出分</p>
+      <p class="entry__subtitle zj-muted">在线答题 · 交卷即出分</p>
     </header>
 
     <div v-if="sessionPending && !sessionData" class="entry__card">
@@ -172,6 +172,11 @@ async function enterExam(item: AvailableExamItem): Promise<void> {
           <p class="entry__hint zj-muted">
             如要以考生身份参加考试，请换用另一个姓名登录（管理端不提供以管理身份作答的入口）。
           </p>
+        </div>
+        <div v-else class="entry__actions">
+          <NuxtLink v-slot="{ href, navigate }" to="/practice" custom>
+            <el-button tag="a" type="primary" :href="href" @click="navigate">刷题模式</el-button>
+          </NuxtLink>
         </div>
       </el-card>
 

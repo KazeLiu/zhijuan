@@ -1,7 +1,6 @@
 <script setup lang="ts">
 /**
- * 逐题作答页（设计 §6.2/§6.3、契约 §9.1/§10.2/§10.3）：
- * 单题卡片 + 题号面板；600ms 防抖、串行保存、409 冲突二选一；正计时只显示已用时间。
+ * 逐题和考卷共用作答状态、串行自动保存和交卷。
  */
 import type {
   AnswerMap,
@@ -28,6 +27,8 @@ const navDrawer = ref(false)
 const conflictCopied = ref(false)
 const deadlineHandled = ref(false)
 const resyncing = ref(false)
+const layout = ref<'scroll' | 'paper'>('scroll')
+const { paperRoot, paperIndex, jumpToPaperQuestion, finishPaperJump } = usePaperPosition()
 
 const autosave = useAttemptAutosave({ attemptId: () => attempt.value?.attemptId ?? '' })
 const clock = useServerClock()
@@ -41,8 +42,10 @@ const currentAnswer = computed<CandidateAnswer | null>(() => {
   if (!question) return null
   return answers.value[question.id] ?? null
 })
-const answeredCount = computed(() => countAnswered(questions.value, answers.value))
-const unansweredCount = computed(() => Math.max(0, total.value - answeredCount.value))
+const statuses = computed(() => questions.value.map((question) => answerProgress(question, answers.value[question.id])))
+const answeredCount = computed(() => statuses.value.filter((status) => status === 'answered').length)
+const partialCount = computed(() => statuses.value.filter((status) => status === 'partial').length)
+const unansweredCount = computed(() => total.value - answeredCount.value - partialCount.value)
 const elapsedMs = computed(() => (attempt.value ? Math.max(0, clock.now.value - attempt.value.startedAt) : 0))
 const deadlineReached = computed(() => (attempt.value ? clock.now.value >= attempt.value.exam.endsAt : false))
 const isLast = computed(() => currentIndex.value >= total.value - 1)
@@ -161,6 +164,12 @@ async function goTo(index: number): Promise<void> {
   const attemptId = attempt.value?.attemptId
   if (!attemptId || index < 0 || index >= total.value) return
   if (switching.value) return
+  if (layout.value === 'paper') {
+    currentIndex.value = index
+    jumpToPaperQuestion(index, navDrawer.value)
+    navDrawer.value = false
+    return
+  }
   if (autosave.hasPending()) {
     switching.value = true
     try {
@@ -176,6 +185,15 @@ async function goTo(index: number): Promise<void> {
   }
   currentIndex.value = index
   navDrawer.value = false
+}
+
+async function changeLayout(value: 'scroll' | 'paper') {
+  if (value === layout.value || switching.value || isReadOnly.value) return
+  if (layout.value === 'paper') currentIndex.value = paperIndex() ?? currentIndex.value
+  layout.value = value
+  await nextTick()
+  if (value === 'paper') jumpToPaperQuestion(currentIndex.value)
+  else window.scrollTo({ top: 0 })
 }
 
 async function handleConflictUseServer(): Promise<void> {
@@ -262,7 +280,7 @@ async function confirmSubmit(): Promise<void> {
   if (!attempt.value || submitting.value) return
   try {
     await ElMessageBox.confirm(
-      `已答 ${answeredCount.value} 题，未答 ${unansweredCount.value} 题。交卷后不可修改，确定交卷吗？`,
+      `已答 ${answeredCount.value} 题，未完成 ${partialCount.value} 题，未答 ${unansweredCount.value} 题。交卷后不可修改，确定交卷吗？`,
       '确认交卷',
       {
         confirmButtonText: '交卷',
@@ -339,7 +357,7 @@ onBeforeUnmount(() => {
     />
 
     <template v-else-if="attempt && currentQuestion">
-      <header class="attempt__bar">
+      <header class="attempt__bar" :class="{ 'attempt__bar--paper': layout === 'paper' }">
         <div class="attempt__bar-left">
           <h1 class="attempt__title">{{ examTitle }}</h1>
           <p class="attempt__meta zj-muted">
@@ -351,9 +369,10 @@ onBeforeUnmount(() => {
             <span class="attempt__clock-label zj-muted">已用</span>
             <span class="attempt__clock-value zj-tabular">{{ formatClock(elapsedMs) }}</span>
           </span>
-          <el-tag type="success" effect="plain" class="attempt__progress-tag">
+          <el-tag v-if="layout === 'scroll'" type="success" effect="plain" class="attempt__progress-tag">
             {{ currentIndex + 1 }} / {{ total }}
           </el-tag>
+          <CandidateAnswerLayoutSwitch :model-value="layout" :disabled="switching || isReadOnly" @update:model-value="changeLayout" />
           <el-button class="attempt__nav-toggle" @click="navDrawer = true">题号</el-button>
         </div>
       </header>
@@ -382,7 +401,14 @@ onBeforeUnmount(() => {
 
       <div class="attempt__grid">
         <main class="attempt__main">
-          <Transition name="q-fade" mode="out-in">
+          <div v-if="layout === 'paper'" ref="paperRoot" class="zj-answer-sheet">
+            <section v-for="(question, index) in questions" :key="question.id" :data-paper-index="index" tabindex="-1" @focusin="currentIndex = index">
+              <CandidateAttemptQuestionCard
+                :question="question" :index="index" :total="total" :model-value="answers[question.id] ?? null"
+                :disabled="isReadOnly" paper @change="handleAnswerChange" />
+            </section>
+          </div>
+          <Transition v-else name="q-fade" mode="out-in">
             <candidate-attempt-question-card
               :key="currentQuestion.id"
               :question="currentQuestion"
@@ -396,10 +422,10 @@ onBeforeUnmount(() => {
 
           <div class="attempt__actions">
             <div class="attempt__actions-left">
-              <el-button size="large" :disabled="currentIndex === 0 || switching" @click="goTo(currentIndex - 1)">
+              <el-button v-if="layout === 'scroll'" size="large" :disabled="currentIndex === 0 || switching" @click="goTo(currentIndex - 1)">
                 上一题
               </el-button>
-              <el-button v-if="!isLast" size="large" type="primary" :disabled="switching" @click="goTo(currentIndex + 1)">
+              <el-button v-if="layout === 'scroll' && !isLast" size="large" type="primary" :disabled="switching" @click="goTo(currentIndex + 1)">
                 下一题
               </el-button>
               <el-button
@@ -425,21 +451,20 @@ onBeforeUnmount(() => {
           <p v-if="submitError" class="attempt__submit-error">{{ submitError }}</p>
 
           <div class="attempt__footer-actions">
-            <span class="zj-muted">已答 {{ answeredCount }} 题 · 未答 {{ unansweredCount }} 题</span>
-            <el-button v-if="!isLast" text type="primary" @click="goTo(total - 1)">跳到最后一题</el-button>
-            <el-button v-else text type="primary" :loading="submitting" @click="confirmSubmit">交卷</el-button>
+            <span class="zj-muted">已答 {{ answeredCount }} 题 · 未完成 {{ partialCount }} 题 · 未答 {{ unansweredCount }} 题</span>
+            <el-button v-if="layout === 'scroll' && !isLast" text type="primary" @click="goTo(total - 1)">跳到最后一题</el-button>
+            <el-button v-else-if="layout === 'scroll'" text type="primary" :loading="submitting" @click="confirmSubmit">交卷</el-button>
           </div>
         </main>
 
-        <aside class="attempt__aside">
+        <aside class="attempt__aside" :class="{ 'attempt__aside--paper': layout === 'paper' }">
           <candidate-question-navigator
-            :questions="questions"
-            :answers="answers"
+            :statuses="statuses"
             :current-index="currentIndex"
             :disabled="switching"
             @select="goTo"
           />
-          <div class="attempt__aside-actions">
+          <div v-if="layout === 'scroll'" class="attempt__aside-actions">
             <el-button
               type="primary"
               size="large"
@@ -465,10 +490,9 @@ onBeforeUnmount(() => {
       action-to="/"
     />
 
-    <el-drawer v-model="navDrawer" title="题号导航" direction="rtl" size="86%">
+    <el-drawer v-model="navDrawer" title="题号导航" direction="rtl" size="86%" @closed="finishPaperJump">
       <candidate-question-navigator
-        :questions="questions"
-        :answers="answers"
+        :statuses="statuses"
         :current-index="currentIndex"
         :disabled="switching"
         @select="goTo"
@@ -535,6 +559,8 @@ onBeforeUnmount(() => {
   margin-bottom: 16px;
 }
 
+.attempt__bar--paper { position: sticky; top: 0; z-index: 2; padding-block: 8px; background: var(--zj-bg); }
+
 .attempt__title {
   margin: 0;
   font-size: clamp(18px, 2.4vw, 22px);
@@ -550,6 +576,7 @@ onBeforeUnmount(() => {
 .attempt__bar-right {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -640,6 +667,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 16px;
 }
+
+.attempt__aside--paper { top: 92px; }
 
 .attempt__submit {
   width: 100%;
