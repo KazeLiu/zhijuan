@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { TRUE_FALSE_OPTIONS } from '../../shared/constants'
 import type { PracticeFeedback, PracticeGroupFeedback, PracticeItemRef, PracticeQuestionGroup, PracticeQueue } from '../../shared/types/practice'
-import { BANK_QUESTION_TYPES, type QuestionContentInput } from '../../shared/types/question-bank'
+import { BANK_QUESTION_TYPES, type BankQuestionType, type QuestionContentInput } from '../../shared/types/question-bank'
 import type { CandidateAnswer, QuestionOption } from '../../shared/types/question'
 import { listMyMistakePracticeQuestions, updateExamMistakeCount, type PracticeExamQuestion } from '../db/queries/mistakes'
 import { decreasePracticeMistakeCount, practiceMistakeWeights, savePracticeMistake } from '../db/queries/practice-mistakes'
@@ -58,75 +58,98 @@ function practiceRef(item: BankRecord): PracticeItemRef {
   return { id: item.id, expectedVersion: item.version, count: item.scenario?.questions.length ?? 1 }
 }
 
-function prioritizePracticeItems(db: DatabaseSync, name: string, now: number, items: BankRecord[], limit: number) {
+function activePracticeItems(db: DatabaseSync, types: readonly BankQuestionType[]) {
+  return listBankRecords(db, { status: 'active' }).filter((item) => types.includes(item.type))
+}
+
+function practiceMistakePool(db: DatabaseSync, name: string, now: number, types: readonly BankQuestionType[]) {
   const examMistakes = examMistakeLookup(db, name, now)
   const weights = practiceMistakeWeights(db, name)
-  const priority: Array<{ item: BankRecord; rank: number }> = []
+  const mistakes: Array<{ item: BankRecord; weight: number }> = []
   const rest: BankRecord[] = []
-  for (const item of items) {
+  for (const item of activePracticeItems(db, types)) {
     // 同一题的不同来源和情景子题只占一个名额，按其中最高计数抽取。
     let weight = weights.get(item.id) ?? 0
     for (let i = 0; i < (item.scenario?.questions.length ?? 1); i++) {
       for (const row of examMistakes(item, i)) weight = Math.max(weight, row.mistake_count)
     }
-    if (!weight) rest.push(item)
-    else {
-      // 指数分布的随机排序实现按权重无放回抽样。
-      const uniform = (randomInt(2 ** 32) + 1) / (2 ** 32 + 1)
-      priority.push({ item, rank: -Math.log(uniform) / weight })
-    }
+    if (weight > 0) mistakes.push({ item, weight })
+    else rest.push(item)
   }
-  priority.sort((a, b) => a.rank - b.rank)
-  const normalCount = limit / 5
-  const mix = limit < priority.length && Number.isInteger(normalCount) && rest.length >= normalCount
-  const wrongCount = mix ? limit - normalCount : Math.min(priority.length, limit)
-  const selected = priority.slice(0, wrongCount).map(({ item }) => item)
-  return wrongCount === limit ? selected : selected.concat(shuffled(rest).slice(0, limit - wrongCount))
+  return { mistakes, rest }
 }
 
-function readPracticeSource({ types, paperTitle }: Record<string, unknown>) {
+function pickMistakes(mistakes: Array<{ item: BankRecord; weight: number }>, limit: number) {
+  // 指数分布的随机排序实现按权重无放回抽样。
+  const ranked = mistakes.map(({ item, weight }) => {
+    const uniform = (randomInt(2 ** 32) + 1) / (2 ** 32 + 1)
+    return { item, rank: -Math.log(uniform) / weight }
+  })
+  return ranked.sort((a, b) => a.rank - b.rank).slice(0, limit).map(({ item }) => item)
+}
+
+function readPracticeSource({ types, paperTitle, mistakesOnly = false }: Record<string, unknown>) {
+  if (typeof mistakesOnly !== 'boolean' || (mistakesOnly && paperTitle !== undefined)) {
+    throwApi('VALIDATION_FAILED', '刷题来源设置无效')
+  }
   const title = paperTitle === undefined ? null : readPaperTitle(paperTitle)
-  if (title !== null && types === undefined) return { title, types: BANK_QUESTION_TYPES }
+  if (title !== null && types === undefined) return { title, types: BANK_QUESTION_TYPES, mistakesOnly }
   if (!Array.isArray(types) || !types.length || types.length > BANK_QUESTION_TYPES.length
     || !types.every((type) => BANK_QUESTION_TYPES.some((allowed) => allowed === type))) {
     throwApi('VALIDATION_FAILED', '请至少选择一种题型')
   }
-  return { title, types: BANK_QUESTION_TYPES.filter((type) => types.includes(type)) }
+  return { title, types: BANK_QUESTION_TYPES.filter((type) => types.includes(type)), mistakesOnly }
 }
 
-function paperPracticeItems(db: DatabaseSync, title: string, types: ReturnType<typeof readPracticeSource>['types']) {
+function paperPracticeItems(db: DatabaseSync, title: string, types: readonly BankQuestionType[]) {
   return listOrderedPaperBankRecords(db, title).filter((item) => item.status === 'active' && types.includes(item.type))
 }
 
-export function countPracticeItems(db: DatabaseSync, body: Record<string, unknown>) {
-  const { title, types } = readPracticeSource(body)
+export function countPracticeItems(db: DatabaseSync, name: string, body: Record<string, unknown>, now: number) {
+  const { title, types, mistakesOnly } = readPracticeSource(body)
+  if (mistakesOnly) return { maximum: practiceMistakePool(db, name, now, types).mistakes.length }
   const maximum = title === null
     ? types.reduce((total, type) => total + countBankRecords(db, { status: 'active', type }), 0)
     : paperPracticeItems(db, title, types).length
   return { maximum }
 }
 
+function practiceLimit(quantity: number | undefined, maximum: number) {
+  if (quantity !== undefined && quantity > maximum) {
+    throwApi('VALIDATION_FAILED', maximum ? `当前最多可刷 ${maximum} 道题，请调整数量` : '所选范围没有可练习的题目')
+  }
+  return quantity ?? maximum
+}
+
 export function startPractice(db: DatabaseSync, name: string, body: Record<string, unknown>, now: number): PracticeQueue {
-  const { title, types } = readPracticeSource(body)
+  const { title, types, mistakesOnly } = readPracticeSource(body)
   const { quantity, prioritizeMistakes } = body
   if (quantity !== undefined && (typeof quantity !== 'number' || !Number.isSafeInteger(quantity) || quantity < 1)) {
     throwApi('VALIDATION_FAILED', '刷题数量须为正整数')
   }
-  const items = title === null
-    ? listBankRecords(db, { status: 'active' }).filter((item) => types.includes(item.type))
-    : paperPracticeItems(db, title, types)
-  if (typeof quantity === 'number' && quantity > items.length) {
-    throwApi('VALIDATION_FAILED', items.length ? `当前最多可刷 ${items.length} 道题，请调整数量` : '所选范围没有可练习的题目')
-  }
-  const limit = quantity ?? items.length
   if (title !== null) {
+    const items = paperPracticeItems(db, title, types)
+    const limit = practiceLimit(quantity, items.length)
     if (!items.length) throwApi('QUESTION_BANK_ITEM_UNAVAILABLE', '这份试卷没有符合条件的已启用题目')
     return { items: items.slice(0, limit).map(practiceRef) }
   }
-  if (typeof prioritizeMistakes !== 'boolean') throwApi('VALIDATION_FAILED', '缺少是否优先做错题的设置')
-  const selected = prioritizeMistakes
-    ? prioritizePracticeItems(db, name, now, items, limit)
-    : shuffled(items).slice(0, limit)
+  if (!mistakesOnly && typeof prioritizeMistakes !== 'boolean') throwApi('VALIDATION_FAILED', '缺少是否优先做错题的设置')
+  if (!mistakesOnly && !prioritizeMistakes) {
+    const items = activePracticeItems(db, types)
+    const limit = practiceLimit(quantity, items.length)
+    return { items: shuffled(items).slice(0, limit).map(practiceRef) }
+  }
+  const { mistakes, rest } = practiceMistakePool(db, name, now, types)
+  if (mistakesOnly) {
+    if (!mistakes.length) throwApi('VALIDATION_FAILED', '所选题型没有可练习的错题')
+    return { items: pickMistakes(mistakes, practiceLimit(quantity, mistakes.length)).map(practiceRef) }
+  }
+  const limit = practiceLimit(quantity, mistakes.length + rest.length)
+  const normalCount = limit / 5
+  const mix = limit < mistakes.length && Number.isInteger(normalCount) && rest.length >= normalCount
+  const wrongCount = mix ? limit - normalCount : Math.min(mistakes.length, limit)
+  const wrong = pickMistakes(mistakes, wrongCount)
+  const selected = wrongCount === limit ? wrong : wrong.concat(shuffled(rest).slice(0, limit - wrongCount))
   return { items: selected.map(practiceRef) }
 }
 

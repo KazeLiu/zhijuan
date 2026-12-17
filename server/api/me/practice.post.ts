@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
     const { name } = requireSession(event, now)
     const body = await readJsonObject(event)
     const db = useDb()
-    if (body.action === 'count') return ok(event, countPracticeItems(db, body))
+    if (body.action === 'count') return ok(event, countPracticeItems(db, name, body, now))
     if (body.action === 'start') return ok(event, startPractice(db, name, body, now))
     if (body.action === 'question') return ok(event, readPracticeQuestions(practiceItem(db, body), body.showAnswers === true))
     if (body.action === 'questions-paper') return ok(event, readPracticePaperQuestions(db, body))

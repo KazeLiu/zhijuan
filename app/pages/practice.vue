@@ -7,7 +7,7 @@ import type { AnswerProgress } from '~/utils/answer'
 useHead({ title: '知卷 · 刷题模式' })
 const settingsKey = 'zj.practice.settings'
 const settings = reactive({ types: [...BANK_QUESTION_TYPES] as BankQuestionType[], prioritizeMistakes: true, quantity: null as number | null,
-  mode: 'answer' as 'answer' | 'hint' | 'review', source: 'random' as 'random' | 'paper', paperTitle: '' })
+  mode: 'answer' as 'answer' | 'hint' | 'review', source: 'random' as 'random' | 'paper' | 'mistakes', paperTitle: '' })
 const phase = ref<'setup' | 'practice' | 'summary'>('setup')
 const busy = ref(false)
 const error = ref('')
@@ -90,7 +90,9 @@ const { data: papers, status: papersStatus, error: papersError, refresh: loadPap
   'zj-practice-papers', () => apiFetch<PaperListItem[]>(endpoint + '/papers', { silent: true }), { immediate: false, server: false },
 )
 const byPaper = computed(() => settings.source === 'paper')
+const mistakesOnly = computed(() => settings.source === 'mistakes')
 const selection = computed(() => ({ types: [...settings.types],
+  ...(mistakesOnly.value ? { mistakesOnly: true } : {}),
   ...(byPaper.value ? { paperTitle: settings.paperTitle } : {}) }))
 const availability = reactive({ maximum: null as number | null, pending: false, error: '' })
 const requestedQuantity = ref<string | null>(null)
@@ -104,6 +106,11 @@ const canStart = computed(() => availability.maximum !== null && Number.isSafeIn
   && quantity.value > 0 && quantity.value <= availability.maximum)
 const quantityError = computed(() => availability.maximum && requestedQuantity.value !== null
   && quantityText.value && !canStart.value ? `请输入 1 至 ${availability.maximum} 的整数` : '')
+const selectionHint = computed(() => {
+  if (byPaper.value) return '按试卷顺序出题'
+  if (mistakesOnly.value) return availability.maximum ? `可练错题 ${availability.maximum} 道，按计数加权抽取` : ''
+  return '本轮随机抽题，不重复'
+})
 let countRequest = 0
 
 function restoreSettings() {
@@ -116,7 +123,7 @@ function restoreSettings() {
     const selected = BANK_QUESTION_TYPES.filter((type) => types.has(type))
     if (selected.length) settings.types = selected
   }
-  if ('source' in saved && saved.source === 'paper') settings.source = saved.source
+  if ('source' in saved && (saved.source === 'paper' || saved.source === 'mistakes')) settings.source = saved.source
   if ('paperTitle' in saved && typeof saved.paperTitle === 'string' && saved.paperTitle.length <= MAX_TITLE_CHARS) {
     settings.paperTitle = saved.paperTitle
   }
@@ -266,7 +273,8 @@ async function start() {
   if (!canStart.value || busy.value) return
   busy.value = true; error.value = ''
   try {
-    const body = { action: 'start', ...selection.value, quantity: quantity.value, prioritizeMistakes: settings.prioritizeMistakes }
+    const body = { action: 'start', ...selection.value, quantity: quantity.value,
+      ...(settings.source === 'random' ? { prioritizeMistakes: settings.prioritizeMistakes } : {}) }
     const result = await apiFetch<PracticeQueue>(endpoint, { method: 'POST', body, silent: true })
     queue.value = result.items
     Object.assign(round, { index: 0, pages: [], elapsed: 0, exhausted: false })
@@ -393,6 +401,7 @@ function reset() {
           <el-radio-group v-model="settings.source" aria-label="题目来源" class="practice__modes">
             <el-radio value="random">随机刷题</el-radio>
             <el-radio value="paper">按试卷刷题</el-radio>
+            <el-radio value="mistakes">错题集</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="byPaper" label="选择试卷" :error="papersError ? describeApiError(papersError, '无法读取试卷列表') : ''">
@@ -417,16 +426,17 @@ function reset() {
             <el-radio value="review">显示答案</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="!byPaper">
+        <el-form-item v-if="settings.source === 'random'">
           <el-checkbox v-model="settings.prioritizeMistakes">优先做我的错题</el-checkbox>
         </el-form-item>
         <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon />
         <el-alert v-else-if="availability.error" type="error" :title="availability.error" :closable="false" show-icon>
           <el-button size="small" @click="refreshMaximum">重试</el-button>
         </el-alert>
-        <el-alert v-else-if="availability.maximum === 0" type="info" title="所选范围没有可练习的题目" :closable="false" show-icon />
+        <el-alert v-else-if="availability.maximum === 0" type="info" :closable="false" show-icon
+          :title="mistakesOnly ? '所选题型没有计数大于 0 的可练错题' : '所选范围没有可练习的题目'" />
         <div class="practice__actions">
-          <span class="zj-muted" role="status">{{ quantityError || (byPaper ? '按试卷顺序出题' : '本轮随机抽题，不重复') }}</span>
+          <span class="zj-muted" role="status">{{ quantityError || selectionHint }}</span>
           <div class="practice__buttons">
             <el-input class="practice__quantity" :model-value="quantityText" inputmode="numeric" aria-label="本轮题数"
               :aria-invalid="!!quantityError" :disabled="availability.maximum === null || availability.maximum === 0"
@@ -441,6 +451,7 @@ function reset() {
     <template v-else-if="phase === 'practice'">
       <div ref="progress" class="practice__progress" :class="{ 'practice__progress--paper': layout === 'paper' }">
         <span v-if="byPaper" class="practice__paper-name">{{ settings.paperTitle }}</span>
+        <span v-else-if="mistakesOnly" class="practice__paper-name">错题集</span>
         <span>{{ showAnswers ? '已看' : '已答' }}
           <strong>{{ showAnswers ? stats.viewed : layout === 'paper' ? completedOnPaper : stats.answered }} / {{ total }}</strong>
         </span>
