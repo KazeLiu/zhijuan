@@ -52,6 +52,7 @@ export function scanBankDuplicates(db: DatabaseSync): BankDuplicateGroup[] {
     const kind = !sameAnswers ? 'answer_conflict' : sameText ? 'exact' : 'suspected'
     const ordered = group.map(({ item }) => ({ item, examCount: references.get(item.id) ?? 0 }))
       .sort((a, b) => Number(b.examCount > 0) - Number(a.examCount > 0)
+        || Number(b.item.paperSources.length > 0) - Number(a.item.paperSources.length > 0)
         || Number(b.item.status === 'active') - Number(a.item.status === 'active')
         || Number(Boolean(b.item.explanation)) - Number(Boolean(a.item.explanation))
         || a.item.createdAt - b.item.createdAt || a.item.id.localeCompare(b.item.id))
@@ -83,6 +84,7 @@ export function deleteBankDuplicates(db: DatabaseSync, body: Record<string, unkn
   return withTransaction(db, () => {
     const current = new Map(scanBankDuplicates(db).map((group) => [group.revision, group]))
     const ids = new Set<string>()
+    const paperMigrations: Array<{ fromId: string; toId: string }> = []
     for (const selected of selectedGroups) {
       if (!isPlainObject(selected) || typeof selected.revision !== 'string' || !Array.isArray(selected.itemIds) || !selected.itemIds.length) {
         throw new ApiFailure('VALIDATION_FAILED', '删除清单格式无效，请重新扫描')
@@ -92,13 +94,22 @@ export function deleteBankDuplicates(db: DatabaseSync, body: Record<string, unkn
       current.delete(selected.revision)
       const removable = new Set(group.items.filter((item) => item.examCount === 0).map((item) => item.id))
       if (selected.itemIds.length >= group.items.length) throw new ApiFailure('VALIDATION_FAILED', '每组至少保留一道题')
+      const groupDeleting = new Set<string>()
       for (const id of selected.itemIds) {
         if (typeof id !== 'string' || !removable.delete(id)) {
           throw new ApiFailure('VALIDATION_FAILED', '只能删除本组内未被试卷引用的题目')
         }
         ids.add(id)
+        groupDeleting.add(id)
+      }
+      const keeper = group.items.find((item) => !groupDeleting.has(item.id))
+      if (keeper) {
+        for (const fromId of groupDeleting) paperMigrations.push({ fromId, toId: keeper.id })
       }
     }
+    const migratePaper = db.prepare(`INSERT OR IGNORE INTO question_bank_paper_sources (bank_item_id, title)
+      SELECT ?, title FROM question_bank_paper_sources WHERE bank_item_id = ?`)
+    for (const { fromId, toId } of paperMigrations) migratePaper.run(toId, fromId)
     deleteBankRecords(db, ids)
     return ids.size
   })

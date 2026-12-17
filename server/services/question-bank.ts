@@ -14,7 +14,7 @@ import { ApiFailure } from '../utils/respond'
 import { withTransaction } from '../utils/db'
 import { selectBankQuestions, BLUEPRINT_KEYS } from './bank-selection'
 import { findRollingPaperIssue, rollingQuestionScoreUnits, selectRollingQuestions } from './rolling-paper'
-import { normalizeImportedQuestion } from './question-json'
+import { normalizeImportedQuestion, QuestionJsonError } from './question-json'
 import { FieldErrors, isPlainObject, parsePageValue, queryValue, readExpectedVersion } from '../utils/validate'
 
 export function readBankFilters(body: Record<string, unknown>, query = false): BankFilters {
@@ -64,11 +64,22 @@ export function listBankItems(db: DatabaseSync, query: BankListQuery): BankListD
 }
 export function prepareBankQuestion(_db: DatabaseSync, raw: unknown): BankQuestionInput {
   if (!isPlainObject(raw)) throw new ApiFailure('VALIDATION_FAILED', '题目内容必须是对象')
-  if ('question' in raw) return normalizeImportedQuestion(raw)
+  if ('question' in raw) {
+    try {
+      return normalizeImportedQuestion(raw)
+    } catch (error) {
+      if (error instanceof QuestionJsonError) {
+        throw new ApiFailure('QUESTION_SET_INVALID', error.message, { field: error.field, subIndex: error.subIndex })
+      }
+      throw error
+    }
+  }
   const base = { sourceGroup: '', knowledgePoint: '', difficulty: 'normal' as const, sourceRefs: [] }
   if (raw.type === 'scenario') {
-    if (!isPlainObject(raw.scenario) || typeof raw.scenario.material !== 'string' || !raw.scenario.material.trim()) throw new ApiFailure('QUESTION_SET_INVALID', '请填写情景材料', { field: 'material' })
+    if (!isPlainObject(raw.scenario)) throw new ApiFailure('QUESTION_SET_INVALID', '请填写情景材料', { field: 'material' })
     const scenario = raw.scenario
+    if (typeof scenario.material !== 'string' || !scenario.material.trim()) throw new ApiFailure('QUESTION_SET_INVALID', '请填写情景材料', { field: 'material' })
+    const material: string = scenario.material
     if (!Array.isArray(scenario.questions) || !scenario.questions.length) throw new ApiFailure('QUESTION_SET_INVALID', '情景题至少需要一道子题', { field: 'question' })
     const children = scenario.questions.map((child, index) => {
       if (!isPlainObject(child)) throw new ApiFailure('QUESTION_SET_INVALID', `第 ${index + 1} 道子题格式不正确`)
@@ -77,8 +88,8 @@ export function prepareBankQuestion(_db: DatabaseSync, raw: unknown): BankQuesti
       if (issue) throw new ApiFailure('QUESTION_SET_INVALID', `第 ${index + 1} 道子题：${issue.reason}`, { subIndex: index + 1, field: issue.field })
       return content
     })
-    if (children.length > MAX_QUESTIONS || scenario.material.length > 20000) throw new ApiFailure('QUESTION_SET_INVALID', '情景材料最多 20000 字，子题最多 100 道')
-    return { ...base, type: 'scenario', stem: scenario.material.trim(), options: [], answerDefinition: { correctOptionIds: [], blanks: [] }, explanation: '', scenario: { material: scenario.material.trim(), questions: children } }
+    if (children.length > MAX_QUESTIONS || material.length > 20000) throw new ApiFailure('QUESTION_SET_INVALID', '情景材料最多 20000 字，子题最多 100 道')
+    return { ...base, type: 'scenario', stem: material.trim(), options: [], answerDefinition: { correctOptionIds: [], blanks: [] }, explanation: '', scenario: { material: material.trim(), questions: children } }
   }
   const content = prepareQuestionContent(raw, 0)
   const issue = findQuestionContentIssue(content)
@@ -145,7 +156,7 @@ export function applyBankQuestionsInTransaction(db: DatabaseSync, examId: string
     const filters = readBankFilters(isPlainObject(body.filters) ? body.filters : {})
     const pool = bankQuestionPool(db, filters)
     const { picked: selected, ...counts } = fixedRolling ? selectRollingQuestions(pool) : selectBankQuestions(pool, exam.blueprint)
-    if ('issues' in counts && counts.issues.length) throw new ApiFailure('QUESTION_BANK_SHORTAGE', counts.issues.join('；'), { examVersion: exam.version, ...counts })
+    if ('issues' in counts && Array.isArray(counts.issues) && counts.issues.length) throw new ApiFailure('QUESTION_BANK_SHORTAGE', counts.issues.join('；'), { examVersion: exam.version, ...counts })
     if (BANK_QUESTION_TYPES.some((type) => counts.missing[type] > 0)) throw new ApiFailure('QUESTION_BANK_SHORTAGE', '可用题目不足，请调整题数或扩大错题集范围', { examVersion: exam.version, ...counts })
     picked = selected
   } else if (body.mode === 'manual') {
@@ -161,7 +172,7 @@ export function applyBankQuestionsInTransaction(db: DatabaseSync, examId: string
     })
     existing = listQuestions(db, examId)
     const origins = new Set(existing.map((question) => question.bankOrigin?.itemId))
-    const keys = new Set(existing.filter((question) => !question.scenario).map(bankContentKey))
+    const keys = new Set(existing.filter((question) => !question.scenario).map((question) => bankContentKey({ ...question, scenario: null })))
     for (const item of picked) if (origins.has(item.id) || keys.has(item.contentKey)) throw new ApiFailure('QUESTION_BANK_ALREADY_ADDED', '本场已有相同题目或情景组', { itemId: item.id })
   } else throw new ApiFailure('VALIDATION_FAILED', '组卷方式必须是 random 或 manual')
   return writeBankQuestionsInTransaction(db, exam, picked, now, existing)

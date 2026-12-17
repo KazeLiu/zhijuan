@@ -387,7 +387,7 @@ onBeforeUnmount(() => {
       />
 
       <el-alert
-        v-else-if="autosave.state.value === 'error'"
+        v-else-if="autosave.state.value === 'error' || (autosave.state.value === 'conflict' && !autosave.conflict.value)"
         type="error"
         :closable="false"
         show-icon
@@ -395,7 +395,9 @@ onBeforeUnmount(() => {
         class="attempt__alert"
       >
         <template #default>
-          <el-button size="small" @click="autosave.retry()">重试保存</el-button>
+          <el-button size="small" @click="autosave.state.value === 'conflict' ? reloadDetail(false, true) : autosave.retry()">
+            {{ autosave.state.value === 'conflict' ? '刷新状态' : '重试保存' }}
+          </el-button>
         </template>
       </el-alert>
 
@@ -433,10 +435,10 @@ onBeforeUnmount(() => {
                 size="large"
                 type="primary"
                 :loading="submitting"
-                :disabled="isReadOnly && !submitting"
+                :disabled="submitting || (isReadOnly && !submitError)"
                 @click="confirmSubmit"
               >
-                交卷
+                {{ submitError && deadlineReached ? '重试交卷' : '交卷' }}
               </el-button>
             </div>
             <div class="attempt__save">
@@ -470,10 +472,10 @@ onBeforeUnmount(() => {
               size="large"
               class="attempt__submit"
               :loading="submitting"
-              :disabled="isReadOnly && !submitting"
+              :disabled="submitting || (isReadOnly && !submitError)"
               @click="confirmSubmit"
             >
-              交卷
+              {{ submitError && deadlineReached ? '重试交卷' : '交卷' }}
             </el-button>
             <p class="zj-muted attempt__aside-hint">切题或交卷前会自动等待保存完成。</p>
           </div>

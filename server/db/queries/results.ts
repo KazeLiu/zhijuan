@@ -1,9 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { PASS_SCORE_UNITS } from '../../../shared/constants'
-import type { AnswerMap } from '../../../shared/types/question'
 import type { GradeChangeDTO } from '../../../shared/types/admin'
+import { escapeLike } from '../../utils/validate'
 import type { AttemptRecord } from './attempts'
-import { answerMapFromRows, listAnswerRows } from './attempts'
 
 interface RawAttemptRow {
   id: string
@@ -52,7 +51,6 @@ export interface ResultFilter {
 export interface ResultAttemptRow {
   attempt: AttemptRecord
   manualReviewed: boolean
-  answers: AnswerMap
 }
 
 const MANUAL_EXISTS = `EXISTS (SELECT 1 FROM answers an WHERE an.attempt_id = a.id AND an.override_score_units IS NOT NULL)`
@@ -61,8 +59,8 @@ function buildWhere(examId: string, filter: ResultFilter): { sql: string; params
   const parts: string[] = ['a.exam_id = ?']
   const params: Array<string | number> = [examId]
   if (filter.nameKey !== undefined && filter.nameKey !== '') {
-    parts.push('a.name LIKE ?')
-    params.push(`%${filter.nameKey}%`)
+    parts.push("a.name LIKE ? ESCAPE '\\'")
+    params.push(`%${escapeLike(filter.nameKey)}%`)
   }
   if (filter.passed !== undefined) {
     parts.push(
@@ -103,14 +101,10 @@ export function listResultAttempts(
     .all(...params) as unknown as Array<RawAttemptRow & { manual_reviewed: number }>
   return {
     total: Number(totalRow?.total ?? 0),
-    rows: rows.map((row) => {
-      const attempt = mapAttempt(row)
-      return {
-        attempt,
-        manualReviewed: Number(row.manual_reviewed) === 1,
-        answers: answerMapFromRows(listAnswerRows(db, attempt.id)),
-      }
-    }),
+    rows: rows.map((row) => ({
+      attempt: mapAttempt(row),
+      manualReviewed: Number(row.manual_reviewed) === 1,
+    })),
   }
 }
 

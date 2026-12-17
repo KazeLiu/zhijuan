@@ -31,7 +31,9 @@ async function load() {
   } catch (cause) { error.value = describeApiError(cause, '无法读取题库可用题数') }
   finally { loading.value = false }
 }
-watch(() => props.exam.version, () => { counts.value = null })
+watch([() => props.exam.version, () => filters.value.mistakeTopN], () => {
+  void load()
+})
 onMounted(load)
 
 async function apply(payload: BankApplyRequest) {

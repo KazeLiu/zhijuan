@@ -3,22 +3,19 @@
  * 管理端布局（契约 §9.2）：左侧固定侧栏 + 顶部管理员姓名与登出；窄屏折叠为抽屉。
  * 角色校验以接口 403 为准，这里只展示会话信息与登出入口。
  */
-import type { SessionDTO } from '#shared/types'
-
 useHead({ title: '知卷 · 管理端' })
 
 const route = useRoute()
 const { session, refresh, logout } = useAuthSession()
 const drawerOpen = ref(false)
-const mobileNavOpen = ref(false)
 
 const navItems = [
   { path: '/admin', label: '概览' },
   { path: '/admin/exams', label: '考试场次' },
   { path: '/admin/rolling', label: '滚动出题' },
-  { path: '/admin/question-bank', label: '题库' },
-  { path: '/admin/papers', label: '试卷列表' },
-  { path: '/admin/mistakes', label: '错题集' },
+  { path: '/admin/question-bank', label: '题库管理' },
+  { path: '/admin/papers', label: '试卷归档' },
+  { path: '/admin/mistakes', label: '全局错题' },
   { path: '/admin/settings', label: '模型设置' },
 ]
 
@@ -29,7 +26,7 @@ const activePath = computed(() => {
   if (path.startsWith('/admin/question-bank')) return '/admin/question-bank'
   if (path === '/admin/papers') return '/admin/papers'
   if (path.startsWith('/admin/mistakes')) return '/admin/mistakes'
-  if (path === '/admin/settings') return '/admin/settings'
+  if (path.startsWith('/admin/settings')) return '/admin/settings'
   return '/admin'
 })
 
@@ -39,7 +36,7 @@ const roleWarning = computed(() => isLoggedIn.value && session.value?.role !== '
 async function handleLogout(): Promise<void> {
   drawerOpen.value = false
   await logout()
-  await clearNuxtData()
+  clearNuxtData()
   await navigateTo('/')
 }
 
@@ -53,37 +50,42 @@ onMounted(() => {
 
 watch(() => route.fullPath, () => {
   drawerOpen.value = false
-  mobileNavOpen.value = false
 })
 </script>
 
 <template>
   <div class="admin-shell">
     <aside class="admin-sidebar">
-      <div class="admin-brand">
-        <NuxtLink to="/admin" class="admin-brand__link">知卷</NuxtLink>
-        <span class="admin-brand__tag">管理端</span>
-      </div>
+      <NuxtLink to="/admin" class="admin-brand">
+        <span class="admin-brand__mark" aria-hidden="true">知</span>
+        <span class="admin-brand__text">
+          <strong class="admin-brand__name">知卷</strong>
+          <span class="admin-brand__tag">管理端</span>
+        </span>
+      </NuxtLink>
       <el-menu :default-active="activePath" router class="admin-menu">
         <el-menu-item v-for="item in navItems" :key="item.path" :index="item.path">
           {{ item.label }}
         </el-menu-item>
       </el-menu>
-      <div class="admin-sidebar__foot zj-muted">题库组卷 · 在线答题</div>
+      <div class="admin-sidebar__foot">
+        <NuxtLink to="/" class="admin-sidebar__home">← 返回考生入口</NuxtLink>
+      </div>
     </aside>
 
     <div class="admin-body">
       <header class="admin-topbar">
         <el-button class="admin-topbar__burger" text @click="drawerOpen = true">菜单</el-button>
         <div class="admin-topbar__spacer" />
-        <span v-if="isLoggedIn" class="admin-topbar__who">
-          {{ session?.name }}
+        <div v-if="isLoggedIn" class="admin-topbar__pill">
+          <span class="admin-topbar__avatar" aria-hidden="true">{{ (session?.name ?? '').slice(0, 1) }}</span>
+          <span class="admin-topbar__name">{{ session?.name }}</span>
           <el-tag size="small" effect="plain">{{ session?.role === 'admin' ? '管理员' : '考生' }}</el-tag>
-        </span>
+        </div>
         <span v-else class="admin-topbar__who zj-muted">未登录</span>
-        <el-button v-if="isLoggedIn" text @click="handleLogout">退出</el-button>
+        <el-button v-if="isLoggedIn" text size="small" @click="handleLogout">退出</el-button>
         <NuxtLink v-else to="/">
-          <el-button text>去登录</el-button>
+          <el-button text size="small">去登录</el-button>
         </NuxtLink>
       </header>
 
@@ -97,7 +99,7 @@ watch(() => route.fullPath, () => {
       >
         <template #default>
           <p class="admin-role-alert__body">
-            如需管理权限，请用管理员姓名重新登录（管理员名单由部署配置的 <code>ADMIN_NAMES</code> 决定）。
+            如需管理权限，请用管理员姓名重新登录（管理员名单由部署配置的 <code>NUXT_ADMIN_NAMES</code> 决定）。
           </p>
           <el-button size="small" @click="handleLogout">重新登录</el-button>
         </template>
@@ -108,14 +110,17 @@ watch(() => route.fullPath, () => {
       </main>
     </div>
 
-    <el-drawer v-model="drawerOpen" title="管理菜单" direction="ltr" size="240px">
+    <el-drawer v-model="drawerOpen" title="管理菜单" direction="ltr" size="250px">
       <el-menu :default-active="activePath" router class="admin-menu" @select="closeDrawer">
         <el-menu-item v-for="item in navItems" :key="item.path" :index="item.path">
           {{ item.label }}
         </el-menu-item>
       </el-menu>
       <el-divider />
-      <el-button v-if="isLoggedIn" text @click="handleLogout">退出登录</el-button>
+      <div class="admin-drawer__foot">
+        <NuxtLink to="/" @click="closeDrawer"><el-button text>返回考生入口</el-button></NuxtLink>
+        <el-button v-if="isLoggedIn" text @click="handleLogout">退出登录</el-button>
+      </div>
     </el-drawer>
   </div>
 </template>
@@ -130,11 +135,11 @@ watch(() => route.fullPath, () => {
 .admin-sidebar {
   display: flex;
   flex-direction: column;
-  width: 240px;
-  flex: 0 0 240px;
-  background: #fff;
+  width: 232px;
+  flex: 0 0 232px;
+  background: var(--zj-surface);
   border-right: 1px solid var(--zj-border);
-  padding: 24px 16px;
+  padding: 20px 14px;
   position: sticky;
   top: 0;
   height: 100vh;
@@ -142,37 +147,81 @@ watch(() => route.fullPath, () => {
 
 .admin-brand {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 0 8px 16px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 18px;
+  text-decoration: none;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  margin-bottom: 12px;
 }
 
-.admin-brand__link {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--zj-primary);
-  text-decoration: none;
-  letter-spacing: 0.04em;
+.admin-brand__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--zj-primary) 0%, #0e7490 100%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.admin-brand__text {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.admin-brand__name {
+  font-size: 17px;
+  color: var(--zj-text);
+  letter-spacing: 0.02em;
 }
 
 .admin-brand__tag {
-  font-size: 13px;
-  color: var(--zj-text-muted);
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--zj-primary-weak);
+  color: var(--zj-primary);
+  font-weight: 500;
 }
 
 .admin-menu {
   border-right: none;
   flex: 1;
   --el-menu-item-height: 40px;
-  --el-menu-base-level-padding: 16px;
+  --el-menu-base-level-padding: 14px;
+  --el-menu-text-color: var(--zj-text-regular);
+  --el-menu-active-color: var(--zj-primary);
+  --el-menu-hover-bg-color: var(--zj-surface-hover);
 }
 
-.admin-menu :deep(.el-menu-item) { margin-bottom: 4px; border-radius: 8px; }
-.admin-menu :deep(.el-menu-item.is-active) { background: var(--zj-primary-weak); font-weight: 500; }
+.admin-menu :deep(.el-menu-item) {
+  margin-bottom: 4px;
+  border-radius: var(--zj-radius-sm);
+  font-size: 14px;
+}
+
+.admin-menu :deep(.el-menu-item.is-active) {
+  background: var(--zj-primary-weak);
+  font-weight: 600;
+}
 
 .admin-sidebar__foot {
-  font-size: 12px;
-  padding: 0 8px;
+  padding: 12px 10px 0;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.admin-sidebar__home {
+  font-size: 13px;
+  color: var(--zj-text-muted);
+}
+
+.admin-sidebar__home:hover {
+  color: var(--zj-primary);
 }
 
 .admin-body {
@@ -183,13 +232,17 @@ watch(() => route.fullPath, () => {
 }
 
 .admin-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px var(--zj-page-padding);
-  background: #fff;
+  padding: 10px var(--zj-page-padding);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--zj-border);
-  min-height: 64px;
+  min-height: 60px;
 }
 
 .admin-topbar__burger {
@@ -200,11 +253,36 @@ watch(() => route.fullPath, () => {
   flex: 1;
 }
 
-.admin-topbar__who {
+.admin-topbar__pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
+  background: var(--zj-surface-muted);
+  border: 1px solid var(--zj-border);
+  font-size: 14px;
+}
+
+.admin-topbar__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--zj-primary);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.admin-topbar__name {
+  font-weight: 500;
+}
+
+.admin-topbar__who {
+  font-size: 14px;
 }
 
 .admin-role-alert {
@@ -219,9 +297,16 @@ watch(() => route.fullPath, () => {
 .admin-main {
   flex: 1;
   width: 100%;
-  max-width: 1600px;
+  max-width: 1560px;
   margin: 0 auto;
   padding: var(--zj-page-padding);
+}
+
+.admin-drawer__foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 @media (max-width: 900px) {

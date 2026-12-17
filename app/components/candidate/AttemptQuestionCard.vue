@@ -160,7 +160,7 @@ function updateInlineBlank(blankId: string, event: Event) {
 
     <p v-if="paper && question.type === 'fill_blank'" class="q-card__stem">
       <span class="q-card__number">{{ paperNumber }} </span><template v-for="(part, offset) in paperStem" :key="offset">
-      <CandidateBlankReview v-if="part.id && blankResults[part.id]" :value="blankValue(part.id)" :accepted-answers="blankResults[part.id]" inline />
+      <CandidateBlankReview v-if="part.id && blankResults[part.id]" :value="blankValue(part.id)" :accepted-answers="blankResults[part.id]!" inline />
       <input v-else-if="part.id" class="q-blank__inline" type="text"
         :aria-label="`第 ${index + 1} 题，空位 ${part.id.slice(1)}`"
         :value="blankValue(part.id)" :placeholder="blankHint(part.id)" :maxlength="MAX_BLANK_ANSWER_CHARS"
@@ -177,7 +177,7 @@ function updateInlineBlank(blankId: string, event: Event) {
           第 {{ blankIndex + 1 }} 空
           <span v-if="!practice" class="q-blank__score zj-muted">（{{ formatScoreUnits(blank.maxScoreUnits) }} 分）</span>
         </label>
-        <CandidateBlankReview v-if="blankResults[blank.id]" :value="blankValue(blank.id)" :accepted-answers="blankResults[blank.id]" />
+        <CandidateBlankReview v-if="blankResults[blank.id]" :value="blankValue(blank.id)" :accepted-answers="blankResults[blank.id]!" />
         <el-input v-else
           :id="`blank-${question.id}-${blank.id}`"
           :model-value="blankValue(blank.id)"
@@ -240,10 +240,11 @@ function updateInlineBlank(blankId: string, event: Event) {
   background: var(--zj-surface);
   border: 1px solid var(--zj-border);
   border-radius: var(--zj-radius);
-  padding: clamp(16px, 3vw, 24px);
+  padding: clamp(18px, 3vw, 26px);
+  box-shadow: var(--zj-shadow-sm);
 }
 
-.q-card--paper { background: transparent; border: 0; border-radius: 0; padding: 12px 0; }
+.q-card--paper { background: transparent; border: 0; border-radius: 0; padding: 14px 0; box-shadow: none; }
 .q-card--paper .q-card__stem { margin: 0; font-size: 16px; line-height: 1.9; }
 .q-card--paper .q-card__material { margin: 0 0 12px; }
 .q-card__number { font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -263,11 +264,12 @@ function updateInlineBlank(blankId: string, event: Event) {
 .q-blank__inline:disabled { opacity: 1; }
 .q-card--paper .q-card__options { flex-direction: row; gap: 8px; margin-top: 6px; overflow-x: auto; padding: 2px; }
 .q-card--paper .q-card__options li { flex: 1 0 68px; min-width: 0; }
-.q-card--paper .q-option { height: 100%; min-height: 38px; padding: 6px 8px; align-items: baseline; gap: 6px; font-size: 14px; }
+.q-card--paper .q-option { height: 100%; min-height: 40px; padding: 7px 10px; align-items: center; gap: 8px; font-size: 14px; }
 .q-card--paper .q-card__options--four { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: visible; }
 .q-card--paper .q-card__options--four[data-two-rows] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .q-card__options--four .q-option__text { min-width: 0; line-height: 1.5; }
-.q-card--paper .q-option__mark { width: auto; height: auto; border: 0; }
+.q-card--paper .q-option__mark { width: 22px; height: 22px; font-size: 12.5px; border: 1px solid var(--zj-primary-border); }
+.q-card--paper .q-option__mark--judgment { width: auto; height: auto; border: 0; }
 .q-card--paper .q-option__mark svg { width: 18px; height: 18px; }
 .q-card--paper .q-card__hint { margin: 6px 0 0; }
 
@@ -340,21 +342,22 @@ function updateInlineBlank(blankId: string, event: Event) {
   padding: 12px 16px;
   text-align: left;
   font: inherit;
-  font-size: 16px;
+  font-size: 15.5px;
   color: var(--zj-text);
   background: var(--zj-surface);
-  border: 1px solid var(--zj-border);
-  border-radius: var(--zj-radius);
+  border: 1.5px solid var(--zj-border);
+  border-radius: var(--zj-radius-sm);
   cursor: pointer;
   transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .q-card .q-option--judgment { align-items: center; }
 
 .q-card:not(.q-card--hints) .q-option:hover:not(:disabled) {
-  border-color: var(--zj-primary);
-  background: var(--zj-primary-weak);
+  border-color: var(--zj-primary-border);
+  background: var(--zj-surface-muted);
 }
 
 .q-option--hint:not(:disabled) {
@@ -369,6 +372,13 @@ function updateInlineBlank(blankId: string, event: Event) {
 .q-option--selected {
   border-color: var(--zj-primary);
   background: var(--zj-primary-weak);
+  box-shadow: 0 0 0 2px rgba(21, 94, 117, 0.08);
+}
+
+.q-option--selected .q-option__mark:not(.q-option__mark--judgment) {
+  background: var(--zj-primary);
+  border-color: var(--zj-primary);
+  color: #fff;
 }
 
 .q-option:disabled {

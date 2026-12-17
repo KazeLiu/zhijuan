@@ -2,7 +2,7 @@ import { DEFAULT_PAGE_SIZE } from '../../../shared/constants'
 import { QUESTION_TYPES } from '../../../shared/types/question'
 import { useDb } from '../../utils/db'
 import { failFrom, ok } from '../../utils/respond'
-import { FieldErrors, paginate, parsePageValue } from '../../utils/validate'
+import { FieldErrors, paginate, parseBooleanQuery, parsePageValue } from '../../utils/validate'
 import { requireSession } from '../../services/session'
 import { listExamMistakeFilters, listMyMistakes } from '../../db/queries/mistakes'
 import { listPracticeMistakePapers, listPracticeMistakes } from '../../db/queries/practice-mistakes'
@@ -22,11 +22,13 @@ export default defineEventHandler((event) => {
     const examId = errors.text(query, 'examId', '考试场次', { max: 128, trim: true })
     errors.throwIfAny()
     const page = parsePageValue(query.page)
+    const activeOnly = parseBooleanQuery(query.activeOnly, '仅看未清零')
     const filters = {
       nameKey: session.name,
       query: keyword,
       type,
       paperTitle: query.paperTitle === undefined ? undefined : readPaperTitle(query.paperTitle),
+      activeOnly,
       limit: DEFAULT_PAGE_SIZE,
       offset: (page - 1) * DEFAULT_PAGE_SIZE,
     }

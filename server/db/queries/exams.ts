@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { EMPTY_BLUEPRINT } from '../../../shared/types/exam'
 import type { AnswerRevealPolicy, BlueprintDTO, ExamPhase, ExamStatus } from '../../../shared/types/exam'
 import { computeExamPhase } from '../../../shared/utils/exam'
+import { escapeLike } from '../../utils/validate'
 
 /** exams 表行（列名 → 驼峰映射后的领域对象） */
 export interface ExamRow {
@@ -139,8 +140,8 @@ export function listExams(db: DatabaseSync, filter: ExamListFilter): { rows: Exa
     params.push(filter.status)
   }
   if (filter.keyword) {
-    where.push('LOWER(e.title) LIKE ?')
-    params.push(`%${filter.keyword.toLowerCase()}%`)
+    where.push("LOWER(e.title) LIKE ? ESCAPE '\\'")
+    params.push(`%${escapeLike(filter.keyword.toLowerCase())}%`)
   }
   const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''
   const totalRow = db.prepare(`SELECT COUNT(*) AS total FROM exams e ${whereSql}`).get(...params) as

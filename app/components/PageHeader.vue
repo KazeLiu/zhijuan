@@ -31,7 +31,7 @@ const props = withDefaults(defineProps<Props>(), {
 .page-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   gap: 16px;
   margin-bottom: var(--zj-section-gap);
 }
@@ -42,22 +42,28 @@ const props = withDefaults(defineProps<Props>(), {
 }
 
 .page-header__back {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   margin-bottom: 8px;
-  font-size: 15px;
-  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--zj-text-muted);
+}
+
+.page-header__back:hover {
+  color: var(--zj-primary);
 }
 
 .page-header__title {
   margin: 0;
-  font-size: clamp(24px, 3vw, 28px);
-  line-height: 1.3;
+  font-size: clamp(22px, 2.8vw, 26px);
+  line-height: 1.28;
   color: var(--zj-text);
 }
 
 .page-header__desc {
-  margin: 8px 0 0;
-  font-size: 15px;
+  margin: 6px 0 0;
+  font-size: 14px;
   max-width: 72ch;
   overflow-wrap: anywhere;
 }
@@ -65,10 +71,10 @@ const props = withDefaults(defineProps<Props>(), {
 .page-header__actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   max-width: 100%;
   overflow-x: auto;
-  padding: 4px 0;
+  padding: 2px 0;
 }
 
 .page-header__actions > :deep(*) { flex-shrink: 0; }

@@ -17,6 +17,7 @@ const detailQuestions = ref<CandidateQuestion[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const notSubmitted = ref(false)
+const pendingExamId = ref('')
 const refreshing = ref(false)
 const detailWarning = ref('')
 const clock = useServerClock()
@@ -75,6 +76,12 @@ async function load(options: { silent?: boolean } = {}): Promise<void> {
     if (apiError?.code === 'ATTEMPT_NOT_SUBMITTED') {
       notSubmitted.value = true
       loadError.value = apiError.message || '这份答卷还没有交卷'
+      try {
+        const detail = await apiFetch<AttemptDetailDTO>(`/api/attempts/${attemptId.value}`, { silent: true })
+        pendingExamId.value = detail.exam.id
+      } catch {
+        pendingExamId.value = ''
+      }
       return
     }
     loadError.value = describeApiError(error, '无法获取成绩，请稍后重试')
@@ -114,12 +121,12 @@ function handleVisibility(): void {
 }
 
 async function backToAttempt(): Promise<void> {
-  const data = result.value
-  if (!data) {
+  const targetExamId = result.value?.examId || pendingExamId.value
+  if (!targetExamId) {
     await navigateTo('/my-attempts')
     return
   }
-  await navigateTo(`/exams/${data.examId}/attempt`)
+  await navigateTo(`/exams/${targetExamId}/attempt`)
 }
 
 function scoreTagType(): 'success' | 'danger' {
@@ -345,10 +352,11 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: clamp(16px, 4vw, 40px);
-  padding: clamp(16px, 3vw, 24px);
+  padding: clamp(18px, 3vw, 26px);
   background: var(--zj-surface);
   border: 1px solid var(--zj-border);
   border-radius: var(--zj-radius);
+  box-shadow: var(--zj-shadow-sm);
   margin-bottom: 16px;
 }
 
@@ -447,8 +455,8 @@ onBeforeUnmount(() => {
 }
 
 .rq--correct {
-  background: var(--zj-primary-weak);
-  border-left-color: var(--zj-primary);
+  background: var(--zj-success-weak);
+  border-left-color: var(--zj-success);
 }
 
 .rq--wrong {

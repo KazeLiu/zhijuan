@@ -77,14 +77,29 @@ const resolvedDescription = computed(() => {
 
     <el-empty v-else :description="resolvedTitle">
       <p v-if="resolvedDescription" class="state-panel__desc zj-muted">{{ resolvedDescription }}</p>
-      <el-button v-if="actionText" type="primary" @click="emit('action')">{{ actionText }}</el-button>
+      <div v-if="actionText || $slots.default" class="state-panel__empty-actions">
+        <NuxtLink v-if="actionText && actionTo" :to="actionTo">
+          <el-button type="primary" @click="emit('action')">{{ actionText }}</el-button>
+        </NuxtLink>
+        <el-button v-else-if="actionText" type="primary" @click="emit('action')">{{ actionText }}</el-button>
+        <slot />
+      </div>
     </el-empty>
   </section>
 </template>
 
 <style scoped>
 .state-panel {
-  padding: 8px 0;
+  padding: 12px 0;
+}
+
+.state-panel__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
 }
 
 .state-panel :deep(.el-result__extra) {

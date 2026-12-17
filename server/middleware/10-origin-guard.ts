@@ -14,12 +14,13 @@ function checkOrigin(event: H3Event): { origin: string; host: string } | null {
   const origin = getHeader(event, 'origin')
   if (!origin) return null
 
-  const host = getHeader(event, 'host')
+  const rawHost = getHeader(event, 'x-forwarded-host') || getHeader(event, 'host')
+  const host = rawHost?.split(',')[0]?.trim().toLowerCase() ?? ''
   if (!host) return { origin, host: '' }
 
   let originHost = ''
   try {
-    originHost = new URL(origin).host
+    originHost = new URL(origin).host.toLowerCase()
   } catch {
     originHost = ''
   }

@@ -24,7 +24,7 @@ async function load() {
   loadError.value = ''
   forbidden.value = false
   try {
-    attempt.value = await apiFetch<AttemptAdminDTO>(`/api/admin/attempts/${attemptId.value}`)
+    attempt.value = await apiFetch<AttemptAdminDTO>(`/api/admin/attempts/${attemptId.value}`, { silent: true })
   } catch (error) {
     if (error instanceof ApiClientError && error.status === 403) {
       forbidden.value = true
@@ -38,6 +38,9 @@ async function load() {
 }
 
 onMounted(load)
+watch(attemptId, () => {
+  void load()
+})
 
 const examTimeZone = computed(() => attempt.value?.exam.timeZone ?? browserTimeZone())
 
@@ -151,6 +154,7 @@ async function submitGrade() {
       `/api/admin/attempts/${data.attemptId}/answers/${question.id}/grade`,
       {
         method: 'PATCH',
+        silent: true,
         body: {
           expectedVersion: data.version,
           score: gradeScore.value.trim(),
@@ -241,8 +245,10 @@ async function submitGrade() {
           </el-descriptions-item>
           <el-descriptions-item label="总分">
             <span class="zj-tabular">{{ formatScoreUnits(attempt.totalScoreUnits) }}</span>
-            <el-tag v-if="isPassed(attempt.totalScoreUnits)" type="success" size="small" class="zj-attempt-admin__pass">及格</el-tag>
-            <el-tag v-else type="info" size="small" class="zj-attempt-admin__pass">未及格</el-tag>
+            <template v-if="isSubmitted">
+              <el-tag v-if="isPassed(attempt.totalScoreUnits)" type="success" size="small" class="zj-attempt-admin__pass">及格</el-tag>
+              <el-tag v-else type="info" size="small" class="zj-attempt-admin__pass">未及格</el-tag>
+            </template>
           </el-descriptions-item>
           <el-descriptions-item label="开始时间">
             {{ formatDateTime(attempt.startedAt, examTimeZone) }}
@@ -407,7 +413,7 @@ async function submitGrade() {
             <p v-if="gradeTarget">{{ formatQuestionStem(gradeTarget.stem, gradeTarget.type) }}</p>
           </div>
         </el-form-item>
-        <el-form-item label="分数（满分 {{ gradeMaxScore }}）" required>
+        <el-form-item :label="`分数（满分 ${gradeMaxScore}）`" required>
           <el-input v-model="gradeScore" placeholder="例如 3.50" inputmode="decimal" />
           <p class="zj-muted zj-attempt-admin__hint">
             自动分 <span class="zj-tabular">{{ gradeAutoScore }}</span> ·

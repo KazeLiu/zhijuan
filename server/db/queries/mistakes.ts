@@ -18,6 +18,7 @@ export interface MyMistakeFilter {
   type?: QuestionType
   paperTitle?: string
   examId?: string
+  activeOnly?: boolean
   limit: number
   offset: number
 }
@@ -79,6 +80,9 @@ function buildWhere(filter: Omit<MyMistakeFilter, 'limit' | 'offset'>): { sql: s
     parts.push(`EXISTS (SELECT 1 FROM question_bank_paper_sources p WHERE p.bank_item_id = q.source_bank_item_id AND p.title = ?)`)
     params.push(filter.paperTitle)
   }
+  if (filter.activeOnly) {
+    parts.push(`COALESCE((SELECT c.mistake_count FROM exam_mistake_counts c WHERE c.attempt_id = a.id AND c.question_id = q.id), 1) > 0`)
+  }
   return { sql: `WHERE ${parts.join(' AND ')}`, params }
 }
 
@@ -110,12 +114,13 @@ export interface PracticeExamQuestion {
   type: QuestionType
   stem: string
   options_json: string
+  scenario_json: string | null
 }
 
 export function listMyMistakePracticeQuestions(db: DatabaseSync, nameKey: string, now: number): PracticeExamQuestion[] {
   const where = buildWhere({ nameKey, now })
   return db.prepare(`SELECT q.id, a.id AS attempt_id, ${MISTAKE_COUNT}, q.source_bank_item_id,
-    COALESCE(json_extract(q.scenario_json, '$.index'), 1) - 1 AS part_index, q.type, q.stem, q.options_json
+    COALESCE(json_extract(q.scenario_json, '$.index'), 1) - 1 AS part_index, q.type, q.stem, q.options_json, q.scenario_json
     ${FROM} ${where.sql}`).all(...where.params) as unknown as PracticeExamQuestion[]
 }
 

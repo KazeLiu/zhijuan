@@ -18,6 +18,10 @@ const appliedName = ref('')
 const passedFilter = ref<'' | 'true' | 'false'>('')
 const manualFilter = ref<'' | 'true' | 'false'>('')
 
+watch([passedFilter, manualFilter], () => {
+  page.value = 1
+})
+
 const { data, error, pending, refresh } = await useAsyncData<ResultsPageDTO>(
   'zj-admin-exam-results',
   () =>

@@ -48,12 +48,14 @@ const labels: Record<NavigationStatus, string> = { answered: '已答', wrong: '�
   border: 1px solid var(--zj-border);
   border-radius: var(--zj-radius);
   padding: 16px;
+  box-shadow: var(--zj-shadow-sm);
 }
 
 .q-nav__title {
   margin: 0 0 12px;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
+  color: var(--zj-text);
 }
 
 .q-nav__grid {
@@ -95,7 +97,7 @@ const labels: Record<NavigationStatus, string> = { answered: '已答', wrong: '�
 
 .q-nav__item--wrong,
 .q-nav__dot--wrong {
-  --nav-accent: #991b1b;
+  --nav-accent: var(--zj-danger);
   background: var(--nav-accent);
   border-color: var(--nav-accent);
   color: #fff;

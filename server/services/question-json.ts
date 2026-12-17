@@ -4,18 +4,26 @@ import { prepareQuestionContent } from './questions'
 import { ApiFailure } from '../utils/respond'
 import { isPlainObject } from '../utils/validate'
 
-/** 只移除字符串外的尾随逗号，不改题干里的引号、逗号或反斜杠。 */
+/** 只移除字符串外的尾随逗号，不改题干里的引号、逗号或反斜杠（线性扫描，避免大输入 O(N^2) 切片）。 */
 function removeTrailingCommas(text: string): string {
-  let quoted = false, escaped = false, output = ''
+  let quoted = false, escaped = false
+  const chars: string[] = []
   for (let i = 0; i < text.length; i++) {
     const char = text[i]!
-    if (!quoted && char === ',' && /^[\s]*[}\]]/u.test(text.slice(i + 1))) { output += ' '; continue }
-    output += char
+    if (!quoted && char === ',') {
+      let j = i + 1
+      while (j < text.length && /\s/u.test(text[j]!)) j++
+      if (text[j] === '}' || text[j] === ']') {
+        chars.push(' ')
+        continue
+      }
+    }
+    chars.push(char)
     if (quoted && escaped) escaped = false
     else if (quoted && char === '\\') escaped = true
     else if (char === '"') quoted = !quoted
   }
-  return output
+  return chars.join('')
 }
 
 /** 支持单对象、数组，以及连续粘贴的多段对象/数组和 JSON 代码围栏。 */
@@ -91,8 +99,25 @@ function text(value: unknown, field: string): string {
   return value.trim()
 }
 
+function rawText(value: unknown, field: string): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  invalid(field, '字段格式不正确，请使用文本')
+}
+
 function choiceOptions(raw: unknown): Array<{ id: string; text: string }> {
-  const list = Array.isArray(raw) ? raw : isPlainObject(raw) ? Object.values(raw) : invalid('options', '选项应为数组，例如 ["选项甲","选项乙"]')
+  let list: unknown[]
+  if (Array.isArray(raw)) {
+    list = raw
+  } else if (isPlainObject(raw)) {
+    const entries = Object.entries(raw)
+    if (entries.every(([key]) => /^[A-Z]$/iu.test(key.trim()))) {
+      entries.sort(([a], [b]) => a.trim().toUpperCase().localeCompare(b.trim().toUpperCase()))
+    }
+    list = entries.map(([, value]) => value)
+  } else {
+    invalid('options', '选项应为数组，例如 ["选项甲","选项乙"]')
+  }
   if (list.length < 2 || list.length > 26) invalid('options', `当前 ${list.length} 个选项，需要 2–26 个`)
   return list.map((value, index) => {
     const id = String.fromCharCode(65 + index)
@@ -106,7 +131,7 @@ function choiceAnswer(raw: unknown, options: Array<{ id: string; text: string }>
   let list = Array.isArray(raw) ? raw : [raw]
   if (multiple && typeof raw === 'string') list = /^[A-Z\s,，、;；]+$/iu.test(raw.normalize('NFKC')) ? raw.normalize('NFKC').toUpperCase().match(/[A-Z]/gu) ?? [] : [raw]
   const ids = list.map((value) => {
-    const answer = String(value).normalize('NFKC').trim()
+    const answer = rawText(value, 'answer').normalize('NFKC').trim()
     const id = answer.toUpperCase().replace(/^([A-Z])[.．、:：)）]$/u, '$1')
     if (options.some((option) => option.id === id)) return id
     const matches = options.filter((option) => option.text === answer)
@@ -144,7 +169,7 @@ function leaf(raw: Record<string, unknown>, type: Exclude<BankQuestionType, 'sce
     const marks = [...stem.matchAll(/\{\{\s*(?:b)?(\d+)\s*\}\}/gu)].map((match) => Number(match[1]))
     if (marks.length !== answers.length || new Set(marks).size !== answers.length || marks.some((id) => id < 1 || id > answers.length)) invalid('question', `识别到 ${marks.length} 个空位、${answers.length} 个答案；请使用 {{1}}、{{2}} 连续编号并一一对应`)
   } else if (type === 'true_false') {
-    const value = String(raw.answer).normalize('NFKC').trim().toLowerCase()
+    const value = rawText(raw.answer, 'answer').normalize('NFKC').trim().toLowerCase()
     if (['true', '正确', '对', '√', '✓', '1'].includes(value)) definition.correctOptionIds = ['true']
     else if (['false', '错误', '错', '×', '✗', '0'].includes(value)) definition.correctOptionIds = ['false']
     else invalid('answer', '判断题答案应为 true/false，也接受“正确/错误”或“对/错”')
@@ -157,8 +182,9 @@ function leaf(raw: Record<string, unknown>, type: Exclude<BankQuestionType, 'sce
 
 export function normalizeImportedQuestion(raw: unknown): BankQuestionInput {
   if (!isPlainObject(raw)) invalid('question', '每道题应是 JSON 对象')
-  const type = aliases[String(raw.type).normalize('NFKC').trim().toLowerCase()]
-  if (!type) invalid('type', `题型「${String(raw.type)}」不支持，请使用填空题、单选题、多选题、判断题或情景题`)
+  const rawType = rawText(raw.type, 'type').normalize('NFKC').trim().toLowerCase()
+  const type = Object.hasOwn(aliases, rawType) ? aliases[rawType] : undefined
+  if (!type) invalid('type', `题型「${rawType}」不支持，请使用填空题、单选题、多选题、判断题或情景题`)
   const base = { sourceGroup: '', knowledgePoint: '', difficulty: 'normal' as const, sourceRefs: [] }
   if (type !== 'scenario') return { ...base, ...leaf(raw, type), scenario: null }
   const material = text(raw.material, 'material')

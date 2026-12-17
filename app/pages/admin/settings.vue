@@ -248,7 +248,7 @@ async function refreshModels(): Promise<void> {
           <el-button type="primary" :loading="saving" :disabled="!canSave" @click="save">保存设置</el-button>
           <el-button :loading="connectionTest.running" :disabled="!canTest" @click="testConnection">测试连接</el-button>
           <span class="zj-muted settings__hint">
-            {{ dirty ? '测试使用当前填写配置，不保存。' : `最近更新：${data.updatedAt ? formatDateTimeSeconds(data.updatedAt, browserTimeZone()) : '尚未保存过'}` }}
+            {{ dirty ? '测试使用当前填写配置，不保存。' : `最近更新：${data?.updatedAt ? formatDateTimeSeconds(data.updatedAt, browserTimeZone()) : '尚未保存过'}` }}
           </span>
         </div>
         <el-alert v-if="connectionTest.error" type="error" :closable="false" show-icon :title="connectionTest.error" class="settings__test-result" />

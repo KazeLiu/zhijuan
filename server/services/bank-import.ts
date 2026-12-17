@@ -8,6 +8,13 @@ import { isPlainObject } from '../utils/validate'
 import { bankComparableKey, bankContentKey } from './question-bank-stats'
 import { normalizeImportedQuestion, parseQuestionJson, QuestionJsonError } from './question-json'
 
+function previewText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (Array.isArray(value)) return value.map(previewText).filter(Boolean).join(' / ')
+  return ''
+}
+
 export function importBankJson(db: DatabaseSync, body: Record<string, unknown>, now: number): BankImportResult {
   const rows = parseQuestionJson(body.text)
   if (body.commit !== undefined && typeof body.commit !== 'boolean') throw new ApiFailure('VALIDATION_FAILED', 'commit 应为 true 或 false')
@@ -17,7 +24,7 @@ export function importBankJson(db: DatabaseSync, body: Record<string, unknown>, 
     const batch = new Map<string, BankQuestionInput>()
     for (const [offset, raw] of rows.entries()) {
       const index = offset + 1
-      const row = { index, type: isPlainObject(raw) ? String(raw.type ?? '') : '', question: isPlainObject(raw) ? String(raw.material ?? raw.question ?? '').slice(0, 160) : '', status: 'ready' as 'ready' | 'duplicate' | 'error', message: '' }
+      const row = { index, type: isPlainObject(raw) ? previewText(raw.type) : '', question: isPlainObject(raw) ? previewText(raw.material ?? raw.question).slice(0, 160) : '', status: 'ready' as 'ready' | 'duplicate' | 'error', message: '' }
       result.items.push(row)
       try {
         const question = normalizeImportedQuestion(raw)

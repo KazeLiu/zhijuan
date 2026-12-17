@@ -446,8 +446,8 @@ function previewTitle(row: ConversionRow | null) {
         <label class="convert-page__field">{{ editor.values.type === '情景题' ? '标准答案（按子题顺序的 JSON 数组）' : '标准答案' }}
           <el-input v-model="editor.values.answer" type="textarea" :rows="2" aria-label="标准答案" :placeholder="editor.values.type === '填空题' ? '多空示例：[&quot;第一空&quot;,&quot;第二空&quot;]' : ''" />
         </label>
-        <label v-if="editor.values.type !== '情景题' && editor.values.explanation" class="convert-page__field">解析
-          <el-input v-model="editor.values.explanation" type="textarea" :rows="2" aria-label="解析" />
+        <label v-if="editor.values.type !== '情景题'" class="convert-page__field">解析（可选）
+          <el-input v-model="editor.values.explanation" type="textarea" :rows="2" aria-label="解析" placeholder="可补充题目解析" />
         </label>
         <el-alert v-if="editorError" type="error" :title="editorError" :closable="false" show-icon />
       </div>

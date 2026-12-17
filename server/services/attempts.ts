@@ -69,12 +69,16 @@ export function settleAttemptAtDeadline(db: DatabaseSync, attemptId: string, now
   })
 }
 
-/** 扫描所有过期进行中答卷并逐条结算，返回结算条数 */
+/** 扫描所有过期进行中答卷并逐条结算，返回结算条数（单条异常不阻塞后续答卷） */
 export function sweepExpiredAttempts(db: DatabaseSync, now: number): number {
   const expired = findExpiredInProgressAttempts(db, now)
   let settled = 0
   for (const item of expired) {
-    if (settleAttemptAtDeadline(db, item.id, now)) settled += 1
+    try {
+      if (settleAttemptAtDeadline(db, item.id, now)) settled += 1
+    } catch (error) {
+      console.error(`[deadline-sweeper] 答卷 ${item.id} 结算失败`, error)
+    }
   }
   return settled
 }

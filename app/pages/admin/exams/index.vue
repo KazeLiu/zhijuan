@@ -14,6 +14,10 @@ const status = ref<'draft' | 'published' | ''>((route.query.status as 'draft' | 
 const keyword = ref(String(route.query.keyword ?? ''))
 const appliedKeyword = ref(keyword.value)
 
+watch(status, () => {
+  page.value = 1
+})
+
 const { data, error, pending, refresh } = await useAsyncData<Paginated<ExamListRowDTO>>(
   'zj-admin-exams',
   () =>
@@ -70,7 +74,7 @@ async function submitCreate(): Promise<void> {
       silent: true,
     })
     createDialog.value = false
-    ElMessage.success('已创建草稿，接下来上传资料并出题')
+    ElMessage.success('已创建草稿，接下来可从题库组卷并发布')
     await navigateTo(`/admin/exams/${created.id}`)
   } catch (error) {
     createError.value = describeApiError(error, '新建场次失败')

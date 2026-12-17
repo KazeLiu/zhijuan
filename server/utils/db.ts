@@ -28,6 +28,16 @@ export function useDb(): DatabaseSync {
   return instance
 }
 
+/** 关闭数据库连接，供 Nitro 关闭钩子安全释放 WAL 文件锁 */
+export function closeDb(): void {
+  if (!instance) return
+  try {
+    instance.close()
+  } finally {
+    instance = null
+  }
+}
+
 /** 事务包装：回调抛错则整体回滚 */
 export function withTransaction<T>(db: DatabaseSync, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE')

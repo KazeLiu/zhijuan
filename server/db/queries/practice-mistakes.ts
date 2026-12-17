@@ -70,6 +70,9 @@ export function listPracticeMistakes(db: DatabaseSync, filter: Omit<MyMistakeFil
     conditions.push(`EXISTS (SELECT 1 FROM question_bank_paper_sources p WHERE p.bank_item_id = practice_mistakes.bank_item_id AND p.title = ?)`)
     params.push(filter.paperTitle)
   }
+  if (filter.activeOnly) {
+    conditions.push('mistake_count > 0')
+  }
   const where = conditions.join(' AND ')
   const total = db.prepare(`SELECT COUNT(*) AS total FROM practice_mistakes WHERE ${where}`).get(...params) as { total: number }
   const rows = db.prepare(`SELECT bank_item_id, part_index, type, stem, snapshot_json, submitted_at, mistake_count

@@ -38,16 +38,15 @@ onMounted(() => {
 
 <template>
   <el-card shadow="never" class="login-card">
-    <template #header>
-      <div class="login-card__header">
-        <span>输入姓名进入</span>
-        <el-tag type="success" effect="plain" size="small">姓名即身份</el-tag>
+    <div class="login-card__top">
+      <div>
+        <h2 class="login-card__title">输入姓名开始备考</h2>
+        <p class="login-card__intro">
+          无需密码，系统按姓名保存你的真题模拟成绩、错题计数与考试记录。
+        </p>
       </div>
-    </template>
-
-    <p class="login-card__intro">
-      本系统不需要密码。姓名用于识别答卷，每场考试每人只能作答一次；交卷前刷新页面会接着当前进度继续。
-    </p>
+      <span class="login-card__badge">内网直登</span>
+    </div>
 
     <el-form label-position="top" @submit.prevent="handleSubmit">
       <el-form-item label="姓名" required>
@@ -56,7 +55,7 @@ onMounted(() => {
           v-model="name"
           :maxlength="MAX_NAME_LENGTH"
           size="large"
-          placeholder="请输入你的姓名"
+          placeholder="请输入你的姓名（如：张三）"
           autocomplete="off"
           clearable
         />
@@ -78,7 +77,7 @@ onMounted(() => {
         :loading="submitting"
         native-type="submit"
       >
-        进入
+        进入知卷
       </el-button>
     </el-form>
   </el-card>
@@ -86,32 +85,52 @@ onMounted(() => {
 
 <style scoped>
 .login-card {
-  max-width: 520px;
+  max-width: 460px;
   margin: 0 auto;
+  border-radius: var(--zj-radius-lg);
+  box-shadow: var(--zj-shadow-md);
 }
 
-.login-card__header {
+.login-card__top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  font-weight: 500;
-  font-size: 16px;
+  margin-bottom: 20px;
+}
+
+.login-card__title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--zj-text);
 }
 
 .login-card__intro {
-  margin: 0 0 16px;
+  margin: 6px 0 0;
   color: var(--zj-text-muted);
-  font-size: 14px;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.login-card__badge {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--zj-primary-weak);
+  color: var(--zj-primary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .login-card__error {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .login-card__submit {
   width: 100%;
   min-height: 44px;
   margin-top: 4px;
+  font-size: 15px;
 }
 </style>

@@ -38,6 +38,8 @@ export function adminNames(): string[] {
     try {
       const parsed = JSON.parse(raw) as unknown
       if (Array.isArray(parsed)) list = parsed.filter((item): item is string => typeof item === 'string')
+      else if (typeof parsed === 'string') list = parsed.split(',')
+      else list = raw.split(',')
     } catch {
       list = raw.split(',')
     }

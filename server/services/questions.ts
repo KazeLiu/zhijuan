@@ -80,9 +80,12 @@ function normalizeStemPlaceholders(stem: string, mapping: Map<string, string>): 
     const mapped = mapping.get(key)
     return mapped ? `{{${mapped}}}` : fallback
   }
+  const hasMustache = /\{\{\s*[^{}]+?\s*\}\}/u.test(stem)
   let output = stem.replace(/\{\{\s*([^{}]+?)\s*\}\}/gu, (match, key: string) => replaceKey(key, match))
-  output = output.replace(/\[\s*([\w-]+)\s*\]/gu, (match, key: string) => replaceKey(key, match))
-  output = output.replace(/_{2}\s*([\w-]+)\s*_{2}/gu, (match, key: string) => replaceKey(key, match))
+  if (!hasMustache) {
+    output = output.replace(/\[\s*([\w-]+)\s*\]/gu, (match, key: string) => replaceKey(key, match))
+    output = output.replace(/_{2}\s*([\w-]+)\s*_{2}/gu, (match, key: string) => replaceKey(key, match))
+  }
   return output
 }
 
@@ -298,8 +301,16 @@ function replaceQuestions(
   now: number,
   fixedRolling: boolean,
 ): BankSyncSource[] {
-  // 既有题目 id 集合：保留传入的 id 以免前端持有的引用失效，其余一律新建
+  // 既有题目 id 集合：保留传入的 id 以免前端持有的引用失效，其余一律新建；同时禁止重复传入同一 id
   const existingById = new Map(existingQuestions.map((question) => [question.id, question]))
+  const seenExistingIds = new Set<string>()
+  for (const question of prepared) {
+    if (!question.existingId) continue
+    if (seenExistingIds.has(question.existingId)) {
+      throwApi('QUESTION_SET_INVALID', '题目列表包含重复的题目 ID')
+    }
+    seenExistingIds.add(question.existingId)
+  }
   const units = fixedRolling
     ? prepared.map((question) => rollingQuestionScoreUnits({ ...question, scenario: question.existingId ? existingById.get(question.existingId)?.scenario : null }))
     : prepared.length > 0 ? allocateUnits(SCORE_TOTAL_UNITS, prepared.length) : []

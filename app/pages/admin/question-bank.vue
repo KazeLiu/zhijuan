@@ -146,7 +146,7 @@ watch([data, page, pageSize], () => { selected.value = [] })
           <template #default="{ row }">{{ row.mistakeStats.sampleSize }} 人次</template>
         </el-table-column>
         <el-table-column label="错误率" width="72">
-          <template #default="{ row }">{{ rate(row) }}</template>
+          <template #default="{ row }">{{ rate(row as BankItemSummary) }}</template>
         </el-table-column>
         <el-table-column label="更新时间" width="152">
           <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
