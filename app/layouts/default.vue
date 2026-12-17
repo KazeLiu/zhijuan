@@ -10,9 +10,9 @@ const { data: layoutSession } = await useAsyncData<SessionDTO>(
   { server: true },
 )
 
-watchEffect(() => {
-  if (layoutSession.value && session.value === null) session.value = layoutSession.value
-})
+watch(layoutSession, (value) => {
+  if (value) session.value = value
+}, { immediate: true })
 
 const isAttemptPage = computed(() => /^\/exams\/[^/]+\/attempt/u.test(route.path))
 const isCandidate = computed(() => session.value?.authenticated === true && session.value.role === 'candidate')
@@ -31,8 +31,8 @@ function isActive(to: string, exact: boolean): boolean {
 
 async function handleLogout(): Promise<void> {
   await logout()
-  clearNuxtData()
-  await navigateTo('/')
+  layoutSession.value = session.value ?? undefined
+  if (route.path !== '/') await navigateTo('/')
 }
 </script>
 

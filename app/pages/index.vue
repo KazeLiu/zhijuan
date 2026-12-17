@@ -31,9 +31,9 @@ const { data: sessionData, error: sessionError, pending: sessionPending, refresh
     server: true,
   })
 
-watchEffect(() => {
-  if (sessionData.value) session.value = sessionData.value
-})
+watch(sessionData, (value) => {
+  if (value) session.value = value
+}, { immediate: true })
 
 const authenticated = computed(() => session.value?.authenticated === true)
 const isCandidate = computed(() => authenticated.value && session.value?.role === 'candidate')

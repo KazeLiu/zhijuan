@@ -49,7 +49,13 @@ export function useAuthSession() {
     } catch {
       // 会话可能已失效，登出失败不影响本地清理
     } finally {
-      session.value = null
+      clearNuxtData()
+      session.value = {
+        authenticated: false,
+        name: null,
+        role: null,
+        serverNow: Date.now(),
+      }
     }
   }
 
